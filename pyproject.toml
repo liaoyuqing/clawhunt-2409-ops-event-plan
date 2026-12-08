@@ -13,3 +13,7 @@ target-version = "py311"
 select = ["E", "F", "I", "UP", "B", "SIM"]
 # B008：FastAPI 的依赖注入就是写在默认参数里的，属于框架既有约定
 ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+# alembic 自动生成的迁移脚本保持生成器输出原样，不按手写风格重排
+"migrations/versions/*" = ["E501", "I001", "UP007", "UP035"]

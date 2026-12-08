@@ -1,0 +1,67 @@
+﻿== alembic upgrade head ==
+alembic : INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+At line:10 char:1
++ alembic upgrade head *>&1 | Out-File $log -Append -Encoding utf8; "UP ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (INFO  [alembic....PostgresqlImpl.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 3e3eda1d22e0, ��ʼ����Ӫ����ҵ��������ա��������񡢷����ݸ塢ÿ�ն�ȣ���
+UP1=0
+== alembic check ==
+alembic : INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+At line:12 char:1
++ alembic check *>&1 | Out-File $log -Append -Encoding utf8; "CHECK=$LA ...
++ ~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (INFO  [alembic....PostgresqlImpl.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
+No new upgrade operations detected.
+CHECK=0
+== alembic downgrade base ==
+alembic : INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+At line:14 char:1
++ alembic downgrade base *>&1 | Out-File $log -Append -Encoding utf8; " ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (INFO  [alembic....PostgresqlImpl.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 3e3eda1d22e0 -> , ��ʼ����Ӫ����ҵ��������ա��������񡢷����ݸ塢ÿ�ն�ȣ���
+DOWN=0
+== alembic upgrade head (2nd) ==
+alembic : INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+At line:16 char:1
++ alembic upgrade head *>&1 | Out-File $log -Append -Encoding utf8; "UP ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (INFO  [alembic....PostgresqlImpl.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 3e3eda1d22e0, ��ʼ����Ӫ����ҵ��������ա��������񡢷����ݸ塢ÿ�ն�ȣ���
+UP2=0
+== alembic check (2nd) ==
+alembic : INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+At line:18 char:1
++ alembic check *>&1 | Out-File $log -Append -Encoding utf8; "CHECK2=$L ...
++ ~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (INFO  [alembic....PostgresqlImpl.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.tables
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.types
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.constraints
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.defaults
+INFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.comments
+No new upgrade operations detected.
+CHECK2=0

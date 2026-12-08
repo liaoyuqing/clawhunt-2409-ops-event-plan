@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from tests.conftest import error_code, manual_body, manual_inputs, post_generate
+from tests.conftest import error_code, job_status, manual_body, manual_inputs, post_generate
 
 URL = "/api/ops/event-plans/generate"
 
@@ -20,13 +20,15 @@ def test_ac1_neither_source_returns_422(client, employees):
     assert "event_id" in messages and "manual_inputs" in messages
 
 
-def test_both_sources_returns_422(client, employees, seed_event):
-    """event_id 与 manual_inputs 同时给：口径不明确，按 422 拒绝。"""
+def test_both_sources_uses_event_id(client, employees, seed_event):
+    """AC1 只要求「至少一个」：两个都给是合法请求，按 event_id 取值、manual_inputs 只入快照。"""
     event_id = seed_event()
     body = manual_body(event_id=str(event_id))
     resp = post_generate(client, employees["owner"], body)
-    assert resp.status_code == 422
-    assert "只能提供一个" in " ".join(item["message"] for item in resp.json()["error"]["details"])
+    assert resp.status_code == 202
+    payload = job_status(client, employees["owner"], resp.json()["job_id"]).json()
+    assert payload["kind"] == "event"
+    assert payload["event_id"] == str(event_id)
 
 
 @pytest.mark.parametrize(

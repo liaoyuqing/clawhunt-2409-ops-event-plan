@@ -69,7 +69,7 @@ curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $T
 | --- | --- | --- |
 | 未带/无效/过期令牌 | 401 | `UNAUTHENTICATED` |
 | 缺少 `ops.use` 权限 | 403 | `OPS_PERMISSION_DENIED` |
-| `event_id` 与 `manual_inputs` 都没给、都给了，或其他校验失败 | 422 | `VALIDATION_ERROR` |
+| `event_id` 与 `manual_inputs` 都没给，或其他校验失败 | 422 | `VALIDATION_ERROR` |
 | `event_id` 不存在、已删除、不在本站点 | 404 | `EVENT_NOT_FOUND` |
 | 当日生成次数超限 | 429 | `OPS_DAILY_LIMIT` |
 | 任务不存在、已软删、无权查看 | 404 | `JOB_NOT_FOUND` |
@@ -77,7 +77,7 @@ curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $T
 | 模型网关调用失败或生成过程异常中断 | 任务 `failed` | `OPS_JOB_FAILED` |
 | 执行进程中断、任务超过 15 分钟仍停在 `running` | 任务 `failed` | `OPS_JOB_TIMEOUT` |
 
-校验规则：`event_id` 与 `manual_inputs` 必须且只能给一个；`end_at` 必须晚于 `start_at` 且时长 ≤ 12 小时（时间必须带时区）；`expected_attendees` ∈ [1, 1000]；`event_type` 为 5 种枚举之一；`constraints` ≤ 300 字；`speakers` ≤ 20 人；未知字段直接拒绝。
+校验规则：`event_id` 与 `manual_inputs` 至少给一个（AC1 只要求「至少」，两个都给属合法请求，按 `event_id` 优先取值、`manual_inputs` 仅入任务快照）；`end_at` 必须晚于 `start_at` 且时长 ≤ 12 小时（时间必须带时区）；`expected_attendees` ∈ [1, 1000]；`event_type` 为 5 种枚举之一；`constraints` ≤ 300 字；`speakers` ≤ 20 人；未知字段直接拒绝。
 
 ## 任务状态
 
@@ -87,7 +87,7 @@ curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $T
 
 ## 数据可见性
 
-任务只能被「本人」或「同 org、同 site 且具备 `site_manager` / `site_admin` 角色」的主管查看；其余情况（含任务不存在、已软删除）一律返回同样的 `404 JOB_NOT_FOUND`，避免探测任务是否存在。
+两个接口都先过 `ops.use` 权限（缺失即 403 `OPS_PERMISSION_DENIED`），再判数据范围：任务只能被「本人」或「同 org、同 site 且具备 `site_manager` / `site_admin` 角色」的主管查看；其余情况（含任务不存在、已软删除）一律返回同样的 `404 JOB_NOT_FOUND`，避免探测任务是否存在。
 
 ## 每日额度
 
@@ -105,7 +105,7 @@ curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $T
 .venv/Scripts/python -m pytest -m "not pg"      # 默认：SQLite，82 passed
 OPS_TEST_PG_URL='postgresql+psycopg://...' OPS_TEST_PG_SCHEMA=clawhunt_2409 \
   .venv/Scripts/python -m pytest -m pg           # 真实 PostgreSQL 16：jsonb、审计列、链路、并发额度
-.venv/Scripts/ruff check . --exclude .venv,migrations
+.venv/Scripts/ruff check .
 ```
 
 本轮实测的依赖版本（`requirements*.txt` 给区间，便于私有化部署锁补丁版）：fastapi 0.124.4 / pydantic 2.14.4 / pydantic-settings 2.16.4 / SQLAlchemy 2.0.59 / alembic 1.20.1 / psycopg 3.3.10 / uvicorn 0.39.0 / pytest 8.4.2 / httpx 0.28.1；纯 wheel，装依赖之外不需要任何系统级组件。

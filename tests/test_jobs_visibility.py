@@ -87,12 +87,12 @@ def test_cross_org_supervisor_gets_404(client, employees):
     assert resp.status_code == 404
 
 
-def test_employee_without_ops_permission_gets_404_not_403(client, employees):
-    """查自己的任务只要求登录：无 ops.use 的员工查他人任务仍是 404（保持 AC4 口径）。"""
+def test_employee_without_ops_permission_gets_403(client, employees):
+    """权限先于数据范围：没有 ops.use 一律 403，不会走到 404 的可见性判断。"""
     job_id = _create_job(client, employees["owner"])
     resp = job_status(client, employees["no_permission"], job_id)
-    assert resp.status_code == 404
-    assert error_code(resp) == CODE_JOB_NOT_FOUND
+    assert resp.status_code == 403
+    assert error_code(resp) == "OPS_PERMISSION_DENIED"
 
 
 def test_job_query_requires_token(client, employees):

@@ -64,8 +64,9 @@ class ManualInputs(BaseModel):
 class EventPlanGenerateRequest(BaseModel):
     """POST /api/ops/event-plans/generate 的请求体。
 
-    event_id 与 manual_inputs 必须且只能给一个；goal/target_audience/constraints 为方案目标语料，
-    缺失不阻断生成，会通过任务的 missing_fields 回传，提示补全后重新生成。
+    event_id 与 manual_inputs 至少给一个；两个都给时以 event_id 为准（既有活动的快照是权威数据），
+    manual_inputs 仍原样存入任务快照便于追溯，但不参与本次生成的取值。
+    goal/target_audience/constraints 为方案目标语料，缺失不阻断生成，会通过 missing_fields 回传。
     """
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -91,12 +92,11 @@ class EventPlanGenerateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_source(self) -> EventPlanGenerateRequest:
+        # AC1 只要求「至少一个」：两个都给不算非法请求，由路由按 event_id 优先取值。
         if self.event_id is None and self.manual_inputs is None:
             raise ValueError(
                 "event_id 与 manual_inputs 必须提供其中一个：已有活动传 event_id，新建活动传 manual_inputs"
             )
-        if self.event_id is not None and self.manual_inputs is not None:
-            raise ValueError("event_id 与 manual_inputs 只能提供一个")
         return self
 
 

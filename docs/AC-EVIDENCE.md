@@ -3,9 +3,9 @@
 环境：Python 3.11.9 / pytest 8.4.2 / FastAPI 0.124.4 / SQLAlchemy 2.0.59；真实库 PostgreSQL 16.16（pgvector 0.8.7）。
 
 ```bash
-python -m pytest -m "not pg"     # 76 passed, 3 deselected
-OPS_TEST_PG_URL=... OPS_TEST_PG_SCHEMA=clawhunt_2409 python -m pytest -m pg   # 3 passed, 76 deselected
-ruff check . --exclude .venv,migrations     # All checks passed!
+python -m pytest -m "not pg"     # 82 passed, 4 deselected
+OPS_TEST_PG_URL=... OPS_TEST_PG_SCHEMA=clawhunt_2409 python -m pytest -m pg   # 4 passed, 82 deselected
+ruff check .                                # All checks passed!
 ```
 
 ## 覆盖对照
@@ -20,7 +20,7 @@ ruff check . --exclude .venv,migrations     # All checks passed!
 
 ## 关键实现位置
 
-- AC1：`app/schemas/event_plan.py::EventPlanGenerateRequest` 的 `model_validator` 做 XOR 校验，报错挂到 `manual_inputs` 字段上，因此 422 的 `details` 能同时定位两个字段。
+- AC1：`app/schemas/event_plan.py::EventPlanGenerateRequest` 的 `model_validator` 只校验「至少给一个」，报错挂到 `manual_inputs` 字段上，因此 422 的 `details` 能同时定位两个字段。两个都给属合法请求（AC1 未禁止），由 `app/api/ops_event_plans.py` 按 `event_id` 优先取值，`manual_inputs` 仅存入任务快照；用例 `test_both_sources_uses_event_id` 断言 202 且任务 `kind=event`。
 - AC2：`app/schemas/event_plan.py::ManualInputs` 的 `model_validator(mode="after")` 先判 `end_at <= start_at`，再判 `end_at - start_at > 12h`；时间用 `AwareDatetime`，naive 时间直接 422。
 - AC3：`app/services/quota.py::DailyQuotaService.consume` 走 `UPDATE ops_daily_quota SET used_count = used_count + 1 WHERE user_id = :u AND quota_date = :d AND used_count < limit`，行不存在时在 SAVEPOINT 内插入；未命中即抛 429，`Retry-After` 由 `retry_after_seconds` 算出。
 - AC4：`app/api/ops_jobs.py` 用统一的 `can_view` 判断（本人，或同 org + 同 site 且角色为主管），不可见与不存在都返回同一 `404 JOB_NOT_FOUND`（`message` 为「任务不存在或无权查看」）。
@@ -39,7 +39,7 @@ ruff check . --exclude .venv,migrations     # All checks passed!
 | 未知字段 | `::test_unknown_field_in_manual_inputs_returns_422` | 422（`extra=forbid`） |
 | 无时区时间 | `::test_naive_datetime_returns_422` | 422 |
 | `event_id` 不存在 / 跨站点 | `::test_event_id_not_found_returns_404`、`::test_event_in_other_site_is_not_visible` | 404 `EVENT_NOT_FOUND` |
-| 缺 `ops.use` | `::test_missing_ops_use_permission_returns_403` | 403 `OPS_PERMISSION_DENIED` |
+| 缺 `ops.use` | 生成 `::test_missing_ops_use_permission_returns_403`、查询 `test_jobs_visibility.py::test_employee_without_ops_permission_gets_403` | 403 `OPS_PERMISSION_DENIED`（两接口都先判权限再判数据范围） |
 | 无令牌 / 篡改签名 / 过期 | `::test_missing_token_returns_401`、`::test_tampered_token_returns_401`、`::test_expired_token_returns_401` | 401 `UNAUTHENTICATED` |
 | 同一任务、不存在任务、非 UUID | `test_jobs_visibility.py` 中 4 例 | 前两者 404 且响应体完全一致；非 UUID 为 422 |
 | 软删除任务 | `::test_soft_deleted_job_returns_404` | 404 |
@@ -51,11 +51,12 @@ ruff check . --exclude .venv,migrations     # All checks passed!
 
 ## 真实 PostgreSQL 证据
 
-`tests/test_pg_integration.py`（`-m pg`，3 passed）：
+`tests/test_pg_integration.py`（`-m pg`，4 passed）：
 
 1. `test_audit_columns_and_jsonb`：`information_schema.columns` 断言 4 张表都有 `id/org_id/site_id/created_at/created_by/updated_at/deleted_at`；`ops_event_plan_draft.plan` 的 `data_type` 为 `jsonb`；`SELECT version()` 以 `PostgreSQL 16` 开头。
 2. `test_full_flow_on_postgres`：TestClient 提交 → 202 → 轮询 `succeeded` → `ops_event_plan_draft.review_status = 'pending_review'` 且 `jsonb_typeof(plan) = 'object'`。
 3. `test_quota_last_slot_concurrency_on_postgres`：预置 `used_count = 19`，两个线程并发抢最后 1 个额度，结果 `sorted(results) == [False, True]` 且最终 `used_count == 20`（不超发）。
+4. `test_quota_admits_exactly_limit_under_21_threads`：21 线程同时抢 20 个额度，恰好 20 个 `True` / 1 个 `False`，`used_count == 20`，额度行仍只有 1 行（唯一键未被打穿）。
 
 ## 迁移证据
 

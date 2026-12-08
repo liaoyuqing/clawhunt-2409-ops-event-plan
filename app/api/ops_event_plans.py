@@ -54,6 +54,7 @@ def generate_event_plan(
     """校验入参 -> 回收僵尸任务 -> 占用当日额度 -> 建任务 -> 触发异步生成。"""
     # 顺手回收上一次执行中断留下的 running 任务，避免状态永久卡住（幂等的 UPDATE）
     container.jobs.reap_stale()
+    # 两个来源都给时以 event_id 为准：既有活动的快照是权威数据，manual_inputs 不参与取值
     event = None
     if payload.event_id is not None:
         event = events_repo.get_event(

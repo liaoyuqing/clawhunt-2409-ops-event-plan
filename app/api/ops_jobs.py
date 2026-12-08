@@ -7,8 +7,8 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_container, get_principal
-from app.constants import CODE_JOB_NOT_FOUND
+from app.api.deps import get_container, require_permission
+from app.constants import CODE_JOB_NOT_FOUND, PERM_OPS_USE
 from app.container import Container
 from app.db import get_session
 from app.errors import ApiError
@@ -42,6 +42,7 @@ def can_view(job, principal: Principal) -> bool:
     ),
     responses={
         401: {"model": ErrorEnvelope, "description": "未携带或无效的访问令牌"},
+        403: {"model": ErrorEnvelope, "description": "缺少 ops.use 权限"},
         404: {"model": ErrorEnvelope, "description": "任务不存在或无权查看"},
     },
 )
@@ -49,7 +50,7 @@ def get_job(
     job_id: uuid.UUID,
     session: Session = Depends(get_session),
     container: Container = Depends(get_container),
-    principal: Principal = Depends(get_principal),
+    principal: Principal = Depends(require_permission(PERM_OPS_USE)),
 ) -> JobStatusResponse:
     """按数据范围返回任务状态。"""
     container.jobs.reap_stale()

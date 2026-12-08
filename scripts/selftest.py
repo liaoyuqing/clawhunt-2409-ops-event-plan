@@ -69,7 +69,10 @@ def rejected(**payload: object) -> bool:
 
 def main() -> int:
     check("两个来源都不传 -> 拒绝", rejected(goal="只有目标"))
-    check("两个来源同时给 -> 拒绝", rejected(event_id=str(uuid.uuid4()), manual_inputs=manual()))
+    check(
+        "两个来源同时给 -> 通过（按 event_id 取值）",
+        not rejected(event_id=str(uuid.uuid4()), manual_inputs=manual()),
+    )
     check("end_at 早于 start_at -> 拒绝", rejected(manual_inputs=manual(end_at="2026-03-12T09:00:00+08:00")))
     check("end_at 等于 start_at -> 拒绝", rejected(manual_inputs=manual(end_at="2026-03-12T09:30:00+08:00")))
     check("时长 12 小时 + 1 秒 -> 拒绝", rejected(manual_inputs=manual(end_at="2026-03-12T21:30:01+08:00")))

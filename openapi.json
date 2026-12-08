@@ -163,6 +163,16 @@
               }
             }
           },
+          "403": {
+            "description": "缺少 ops.use 权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "description": "任务不存在或无权查看",
             "content": {
@@ -268,14 +278,14 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 500
+                "maxLength": 300
               },
               {
                 "type": "null"
               }
             ],
             "title": "Goal",
-            "description": "本次活动的目标"
+            "description": "本次活动的目标，不超过 300 字"
           },
           "target_audience": {
             "anyOf": [
@@ -288,7 +298,7 @@
               }
             ],
             "title": "Target Audience",
-            "description": "目标受众画像"
+            "description": "目标受众画像，不超过 300 字"
           },
           "constraints": {
             "anyOf": [
@@ -307,7 +317,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "EventPlanGenerateRequest",
-        "description": "POST /api/ops/event-plans/generate 的请求体。\n\nevent_id 与 manual_inputs 必须且只能给一个；goal/target_audience/constraints 为方案目标语料，\n缺失不阻断生成，会通过任务的 missing_fields 回传，提示补全后重新生成。"
+        "description": "POST /api/ops/event-plans/generate 的请求体。\n\nevent_id 与 manual_inputs 至少给一个；两个都给时以 event_id 为准（既有活动的快照是权威数据），\nmanual_inputs 仍原样存入任务快照便于追溯，但不参与本次生成的取值。\ngoal/target_audience/constraints 为方案目标语料，缺失不阻断生成，会通过 missing_fields 回传。"
       },
       "GenerateAcceptedResponse": {
         "properties": {
@@ -548,6 +558,13 @@
           "type": {
             "type": "string",
             "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
           }
         },
         "type": "object",
