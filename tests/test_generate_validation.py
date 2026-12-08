@@ -167,11 +167,13 @@ def test_missing_token_returns_401(client):
 
 
 def test_tampered_token_returns_401(client, employees):
-    """改一个字符 -> 签名校验失败 -> 401。"""
-    token = employees["owner"].token
-    tampered = token[:-1] + ("a" if token[-1] != "a" else "b")
+    """改签名首字符 -> 签名校验失败 -> 401。"""
+    head, payload, signature = employees["owner"].token.split(".")
+    tampered_signature = ("b" if signature[0] != "b" else "c") + signature[1:]
+    tampered = ".".join([head, payload, tampered_signature])
     resp = client.post(URL, json=manual_body(), headers={"Authorization": f"Bearer {tampered}"})
     assert resp.status_code == 401
+    assert error_code(resp) == "UNAUTHENTICATED"
 
 
 def test_expired_token_returns_401(client, settings, employees):

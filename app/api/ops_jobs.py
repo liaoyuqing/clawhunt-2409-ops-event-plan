@@ -7,8 +7,9 @@ import uuid
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_principal
+from app.api.deps import get_container, get_principal
 from app.constants import CODE_JOB_NOT_FOUND
+from app.container import Container
 from app.db import get_session
 from app.errors import ApiError
 from app.repositories import jobs as jobs_repo
@@ -47,9 +48,11 @@ def can_view(job, principal: Principal) -> bool:
 def get_job(
     job_id: uuid.UUID,
     session: Session = Depends(get_session),
+    container: Container = Depends(get_container),
     principal: Principal = Depends(get_principal),
 ) -> JobStatusResponse:
     """按数据范围返回任务状态。"""
+    container.jobs.reap_stale()
     job = jobs_repo.get_job(session, job_id)
     if job is None or job.deleted_at is not None or not can_view(job, principal):
         raise ApiError(404, CODE_JOB_NOT_FOUND, "任务不存在或无权查看")

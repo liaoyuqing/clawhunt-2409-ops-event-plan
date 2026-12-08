@@ -51,7 +51,9 @@ def generate_event_plan(
     container: Container = Depends(get_container),
     principal: Principal = Depends(require_permission(PERM_OPS_USE)),
 ) -> JSONResponse:
-    """校验入参 -> 占用当日额度 -> 建任务 -> 触发异步生成。"""
+    """校验入参 -> 回收僵尸任务 -> 占用当日额度 -> 建任务 -> 触发异步生成。"""
+    # 顺手回收上一次执行中断留下的 running 任务，避免状态永久卡住（幂等的 UPDATE）
+    container.jobs.reap_stale()
     event = None
     if payload.event_id is not None:
         event = events_repo.get_event(

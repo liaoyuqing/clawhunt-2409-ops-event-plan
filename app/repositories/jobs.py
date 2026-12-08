@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.constants import JOB_QUEUED
+from app.constants import JOB_QUEUED, JOB_RUNNING
 from app.models import OpsGenerationJob
 
 
@@ -59,3 +59,13 @@ def count_for_user_on_day(
         OpsGenerationJob.deleted_at.is_(None),
     )
     return len(session.execute(stmt).scalars().all())
+
+
+def list_stale_running(session: Session, *, cutoff: datetime) -> list[OpsGenerationJob]:
+    """started_at 早于 cutoff 仍停在 running 的任务：执行进程已中断。"""
+    stmt = select(OpsGenerationJob).where(
+        OpsGenerationJob.status == JOB_RUNNING,
+        OpsGenerationJob.started_at.is_not(None),
+        OpsGenerationJob.started_at < cutoff,
+    )
+    return list(session.execute(stmt).scalars().all())

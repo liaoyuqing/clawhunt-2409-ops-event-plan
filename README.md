@@ -74,13 +74,16 @@ curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $T
 | 当日生成次数超限 | 429 | `OPS_DAILY_LIMIT` |
 | 任务不存在、已软删、无权查看 | 404 | `JOB_NOT_FOUND` |
 | 模型网关返回含金额字段的草稿 | 任务 `failed` | `PLAN_MONEY_FIELD_REJECTED` |
-| 模型网关调用失败 | 任务 `failed` | `OPS_JOB_FAILED` |
+| 模型网关调用失败或生成过程异常中断 | 任务 `failed` | `OPS_JOB_FAILED` |
+| 执行进程中断、任务超过 15 分钟仍停在 `running` | 任务 `failed` | `OPS_JOB_TIMEOUT` |
 
 校验规则：`event_id` 与 `manual_inputs` 必须且只能给一个；`end_at` 必须晚于 `start_at` 且时长 ≤ 12 小时（时间必须带时区）；`expected_attendees` ∈ [1, 1000]；`event_type` 为 5 种枚举之一；`constraints` ≤ 300 字；`speakers` ≤ 20 人；未知字段直接拒绝。
 
 ## 任务状态
 
 `queued → running → succeeded`，另有 `needs_input`（活动快照缺标题/类型/时间等关键信息）与 `failed`（网关异常或金额守卫拦截）。`needs_input` / `failed` 都通过 `error_message` 给出中文原因，`missing_fields` 列出待补字段。
+
+`run()` 是同步函数，Starlette 会把它放到线程池执行，不占事件循环；执行体内任何未预期异常都由 `run()` 兜底写回 `failed`（`OPS_JOB_FAILED`），不会出现「已返回 202 但状态永远停在 `running`」。另外每次提交与每次查询都会顺手回收僵尸任务：`started_at` 早于 900 秒（`JOB_STALE_SECONDS`）仍在 `running` 的行会被置成 `failed` / `OPS_JOB_TIMEOUT`，回收是幂等的 UPDATE。
 
 ## 数据可见性
 
@@ -93,7 +96,7 @@ curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $T
 ## 测试
 
 ```bash
-.venv/Scripts/python -m pytest -m "not pg"      # 默认：SQLite，无需外部依赖
+.venv/Scripts/python -m pytest -m "not pg"      # 默认：SQLite，82 passed
 OPS_TEST_PG_URL='postgresql+psycopg://...' OPS_TEST_PG_SCHEMA=clawhunt_2409 \
   .venv/Scripts/python -m pytest -m pg           # 真实 PostgreSQL 16：jsonb、审计列、链路、并发额度
 .venv/Scripts/ruff check . --exclude .venv,migrations
@@ -108,7 +111,7 @@ OPS_TEST_PG_URL='postgresql+psycopg://...' OPS_TEST_PG_SCHEMA=clawhunt_2409 \
 ## 已知限制
 
 - `StubModelGateway` 是确定性的本地桩（无网络、无大模型调用），生产需替换为 S5-GW 客户端；接口与管线无需改动。
-- 生成任务执行使用 FastAPI `BackgroundTasks`（单进程内）；多副本部署时应改为消费 S5-GW 的任务队列，`ops_job_execution_mode` 已预留切换点。
+- 生成任务执行使用 FastAPI `BackgroundTasks`（单进程内）；多副本部署时应改为消费 S5-GW 的任务队列，`ops_job_execution_mode` 已预留切换点（`inline` 模式在响应组装后同步执行，便于本地演示与故障演练）。
 - 活动快照表 `ops_event` 由活动模块维护，本服务只读；联调时可先用 `tests/conftest.py` 的 `seed_event` 或 `scripts/demo.py` 造数。
 - 未接入 Redis：额度与任务状态都以业务库为准；若后续需要秒级限流或缓存，可在 `app/services/quota.py` 外加一层缓存而不改接口契约。
 - 复核队列的「通过/驳回」动作属 S5-GW 复核台，本仓库只负责写入 `pending_review` 草稿。

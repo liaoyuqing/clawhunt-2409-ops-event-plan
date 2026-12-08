@@ -69,3 +69,9 @@ alembic upgrade head      # 再次升级成功
 ## OpenAPI 契约
 
 `tests/test_openapi_contract.py` 断言 `/openapi.json` 含两个路径与 202/401/403/404/422/429 响应，`JobStatus` 200/401/404，`ManualInputs` 的枚举与人数边界出现在 schema 中；`/docs` 可访问。
+
+
+## 附加证据：任务终态保证
+
+- 用例 `tests/test_pipeline_branches.py::test_unexpected_error_in_pipeline_still_lands_in_failed`：执行体抛未预期异常后任务为 `failed`、`error_code = OPS_JOB_FAILED`，不会停在 `running`。
+- 用例 `tests/test_pipeline_branches.py::test_stale_running_job_is_reaped_as_timeout`：把任务的 `started_at` 前推 2 小时后，`reap_stale()` 回收 1 条，查询返回 `failed` / `OPS_JOB_TIMEOUT`。

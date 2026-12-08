@@ -57,3 +57,7 @@ CODE_JOB_NOT_FOUND: Final[str] = "JOB_NOT_FOUND"
 CODE_DAILY_LIMIT: Final[str] = "OPS_DAILY_LIMIT"
 CODE_MONEY_FIELD: Final[str] = "PLAN_MONEY_FIELD_REJECTED"
 CODE_JOB_FAILED: Final[str] = "OPS_JOB_FAILED"
+CODE_JOB_TIMEOUT: Final[str] = "OPS_JOB_TIMEOUT"
+
+# 任务超过该秒数仍停在 running，视为执行进程已中断，查询时回收为 failed
+JOB_STALE_SECONDS: Final[int] = 900

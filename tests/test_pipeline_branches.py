@@ -143,3 +143,37 @@ def test_draft_is_single_per_job(client, employees, container):
     with container.session_factory() as session:
         rows = session.execute(select(OpsEventPlanDraft)).scalars().all()
     assert len(rows) == 1
+
+
+def test_unexpected_error_in_pipeline_still_lands_in_failed(client, employees, container, monkeypatch):
+    """执行中抛未预期异常也必须落成终态，任务不能停在 running。"""
+
+    def boom(session, job):
+        raise RuntimeError("pipeline rebuilt")
+
+    monkeypatch.setattr(container.pipeline, "build_context", boom)
+    resp = post_generate(client, employees["owner"], manual_body())
+    assert resp.status_code == 202
+    payload = job_status(client, employees["owner"], resp.json()["job_id"]).json()
+    assert payload["status"] == "failed"
+    assert payload["error_code"] == "OPS_JOB_FAILED"
+    assert payload["error_message"]
+
+
+def test_stale_running_job_is_reaped_as_timeout(client, employees, container):
+    """执行进程中断留下的 running 任务，查询时被回收为 OPS_JOB_TIMEOUT。"""
+    from datetime import timedelta
+
+    from app.repositories import jobs as jobs_repo
+
+    job_id = post_generate(client, employees["owner"], manual_body()).json()["job_id"]
+    with container.session_factory() as session:
+        job = jobs_repo.get_job(session, uuid.UUID(job_id))
+        job.status = "running"
+        job.started_at = container.clock.now() - timedelta(hours=2)
+        session.commit()
+
+    assert container.jobs.reap_stale() == 1
+    payload = job_status(client, employees["owner"], job_id).json()
+    assert payload["status"] == "failed"
+    assert payload["error_code"] == "OPS_JOB_TIMEOUT"
