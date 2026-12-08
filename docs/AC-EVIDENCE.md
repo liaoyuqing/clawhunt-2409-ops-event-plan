@@ -1,0 +1,71 @@
+# 验收条款证据（AC1–AC4）
+
+环境：Python 3.11.9 / pytest 8.4.2 / FastAPI 0.124.4 / SQLAlchemy 2.0.59；真实库 PostgreSQL 16.16（pgvector 0.8.7）。
+
+```bash
+python -m pytest -m "not pg"     # 76 passed, 3 deselected
+OPS_TEST_PG_URL=... OPS_TEST_PG_SCHEMA=clawhunt_2409 python -m pytest -m pg   # 3 passed, 76 deselected
+ruff check . --exclude .venv,migrations     # All checks passed!
+```
+
+## 覆盖对照
+
+| AC | 用例 | 断言要点 | 结果 |
+| --- | --- | --- | --- |
+| 1. `event_id` 与 `manual_inputs` 都不传 → 422 | `tests/test_generate_validation.py::test_ac1_neither_source_returns_422` | 状态 422；`error.code == "VALIDATION_ERROR"`；`details` 中同时提到 `event_id` 与 `manual_inputs` | PASSED |
+| 2a. `end_at` 不晚于 `start_at` → 422 | `::test_ac2_end_at_not_after_start_returns_422[2026-03-12T09:00:00+08:00-早于开始时间]`、`[2026-03-12T09:30:00+08:00-与开始时间相同]` | 状态 422；提示含「end_at 必须晚于 start_at」 | PASSED（2 例） |
+| 2b. 时长超过 12 小时 → 422 | `::test_ac2_duration_over_twelve_hours_returns_422` | 09:30→21:30:01（12 小时零 1 秒）状态 422；提示含「不得超过 12 小时」 | PASSED |
+| 3. 第 21 次生成 → 429 且 `error.code == OPS_DAILY_LIMIT` | `tests/test_quota_limit.py::test_ac3_21st_generation_returns_429` | 前 20 次均 202 且 `X-Ops-Quota-Remaining` 依次为 19…0；第 21 次 429、`code == "OPS_DAILY_LIMIT"`、`Retry-After > 0`；库内 `ops_daily_quota.used_count == 20`、`limit_snapshot == 20` | PASSED |
+| 4. 其他员工查询他人任务 → 404 | `tests/test_jobs_visibility.py::test_ac4_other_employee_gets_404` | 同站点普通同事查询 404；`code == "JOB_NOT_FOUND"` | PASSED |
+
+## 关键实现位置
+
+- AC1：`app/schemas/event_plan.py::EventPlanGenerateRequest` 的 `model_validator` 做 XOR 校验，报错挂到 `manual_inputs` 字段上，因此 422 的 `details` 能同时定位两个字段。
+- AC2：`app/schemas/event_plan.py::ManualInputs` 的 `model_validator(mode="after")` 先判 `end_at <= start_at`，再判 `end_at - start_at > 12h`；时间用 `AwareDatetime`，naive 时间直接 422。
+- AC3：`app/services/quota.py::DailyQuotaService.consume` 走 `UPDATE ops_daily_quota SET used_count = used_count + 1 WHERE user_id = :u AND quota_date = :d AND used_count < limit`，行不存在时在 SAVEPOINT 内插入；未命中即抛 429，`Retry-After` 由 `retry_after_seconds` 算出。
+- AC4：`app/api/ops_jobs.py` 用统一的 `can_view` 判断（本人，或同 org + 同 site 且角色为主管），不可见与不存在都返回同一 `404 JOB_NOT_FOUND`（`message` 为「任务不存在或无权查看」）。
+
+## 边界与反向证据
+
+| 场景 | 用例 | 期望 |
+| --- | --- | --- |
+| 恰好 12 小时（09:30–21:30） | `::test_duration_exactly_twelve_hours_is_accepted` | 202 |
+| 人数 0 / 1001 / -5 | `::test_expected_attendees_out_of_range_returns_422[...]` | 422（3 例） |
+| 人数 1 / 1000 | `::test_expected_attendees_bounds_are_accepted[...]` | 202（2 例） |
+| 5 种 `event_type` 全覆盖 | `::test_all_five_event_types_are_accepted[...]` | 202（5 例） |
+| 枚举外取值 | `::test_event_type_outside_enum_returns_422` | 422 |
+| `constraints` 300 / 301 字 | `::test_constraints_exactly_300_chars_is_accepted`、`::test_constraints_over_300_chars_returns_422` | 202 / 422 |
+| 21 位嘉宾 | `::test_too_many_speakers_returns_422` | 422 |
+| 未知字段 | `::test_unknown_field_in_manual_inputs_returns_422` | 422（`extra=forbid`） |
+| 无时区时间 | `::test_naive_datetime_returns_422` | 422 |
+| `event_id` 不存在 / 跨站点 | `::test_event_id_not_found_returns_404`、`::test_event_in_other_site_is_not_visible` | 404 `EVENT_NOT_FOUND` |
+| 缺 `ops.use` | `::test_missing_ops_use_permission_returns_403` | 403 `OPS_PERMISSION_DENIED` |
+| 无令牌 / 篡改签名 / 过期 | `::test_missing_token_returns_401`、`::test_tampered_token_returns_401`、`::test_expired_token_returns_401` | 401 `UNAUTHENTICATED` |
+| 同一任务、不存在任务、非 UUID | `test_jobs_visibility.py` 中 4 例 | 前两者 404 且响应体完全一致；非 UUID 为 422 |
+| 软删除任务 | `::test_soft_deleted_job_returns_404` | 404 |
+| 第 21 次被拒后不落任务 | `test_quota_limit.py::test_rejected_request_does_not_create_job` | `ops_generation_job` 行数不变 |
+| 额度按用户隔离、跨日重置、可配置 | `::test_quota_is_per_user`、`::test_quota_resets_on_next_day`、`::test_daily_limit_is_configurable` | 均 PASSED |
+| 生成链路不对外发送 | `tests/test_pipeline_branches.py::test_nothing_is_sent_outbound` | 外发通道调用次数为 0 |
+| 网关返回金额字段 | `::test_money_field_marks_job_failed` | 任务 `failed` + `PLAN_MONEY_FIELD_REJECTED`，草稿不入库 |
+| 网关异常 | `::test_gateway_error_marks_job_failed` | 任务 `failed` + `OPS_JOB_FAILED`，`error_message` 中文 |
+
+## 真实 PostgreSQL 证据
+
+`tests/test_pg_integration.py`（`-m pg`，3 passed）：
+
+1. `test_audit_columns_and_jsonb`：`information_schema.columns` 断言 4 张表都有 `id/org_id/site_id/created_at/created_by/updated_at/deleted_at`；`ops_event_plan_draft.plan` 的 `data_type` 为 `jsonb`；`SELECT version()` 以 `PostgreSQL 16` 开头。
+2. `test_full_flow_on_postgres`：TestClient 提交 → 202 → 轮询 `succeeded` → `ops_event_plan_draft.review_status = 'pending_review'` 且 `jsonb_typeof(plan) = 'object'`。
+3. `test_quota_last_slot_concurrency_on_postgres`：预置 `used_count = 19`，两个线程并发抢最后 1 个额度，结果 `sorted(results) == [False, True]` 且最终 `used_count == 20`（不超发）。
+
+## 迁移证据
+
+```bash
+alembic upgrade head      # 空 schema 下建 4 张表成功
+alembic check             # No new upgrade operations detected.
+alembic downgrade base    # 回滚成功
+alembic upgrade head      # 再次升级成功
+```
+
+## OpenAPI 契约
+
+`tests/test_openapi_contract.py` 断言 `/openapi.json` 含两个路径与 202/401/403/404/422/429 响应，`JobStatus` 200/401/404，`ManualInputs` 的枚举与人数边界出现在 schema 中；`/docs` 可访问。

@@ -1,0 +1,114 @@
+# 运营辅助 · 活动方案生成接口
+
+会员空间平台运营侧的两个接口：提交活动方案生成任务，以及轮询任务状态。
+
+- `POST /api/ops/event-plans/generate`：校验入参、占用当日额度、创建生成任务，返回 `202 {job_id, status}`
+- `GET /api/ops/jobs/{job_id}`：返回 `status`、`draft_id`、`missing_fields`、中文 `error_message`，按数据范围控制可见性
+
+生成结果只写入人工复核队列（`ops_event_plan_draft.review_status = pending_review`），**不对外发送**；草稿里不允许出现任何金额字段。
+
+## 技术栈
+
+Python 3.11 / FastAPI / Pydantic v2 / SQLAlchemy 2 / Alembic / PostgreSQL 16（已启 pgvector，本单未用向量列）/ SQLite（仅本地与测试）。
+
+## 目录结构
+
+```
+app/
+  api/            # 两个接口的路由与依赖（鉴权、权限）
+  schemas/        # 请求/响应 Pydantic 模型（校验规则与需求一一对应）
+  models.py       # 4 张业务表，统一审计列 id/org_id/site_id/created_at/created_by/updated_at/deleted_at
+  repositories/   # 数据访问：活动、任务、草稿、每日额度
+  services/       # 生成管线、模型网关端口与桩、任务编排、额度、外发端口（零调用）
+  security/iam.py # S2-IAM 本地验签桩（HS256，标准库实现）
+migrations/       # Alembic 迁移（连接串只从 DATABASE_URL 读取）
+scripts/          # OpenAPI 导出、本地演示
+tests/            # pytest：校验、可见性、额度、管线分支、令牌、OpenAPI、真实 PG
+```
+
+## 快速开始
+
+```bash
+python -m venv .venv
+.venv/Scripts/pip install -r requirements-dev.txt        # Windows；Linux/macOS 用 .venv/bin/pip
+cp .env.example .env                                      # 填入 IAM_JWT_SECRET（>=16 位）
+.venv/Scripts/uvicorn app.asgi:app --reload --port 8000
+```
+
+首次本地运行可用 `DATABASE_URL=sqlite+pysqlite:///./var/ops.db`（目录需先存在），或在 Python 里调用 `app.container.create_schema(engine)` 建表；生产环境请用 Alembic：
+
+```bash
+export DATABASE_URL='postgresql+psycopg://<user>:<password>@<host>:5432/<db>'
+.venv/Scripts/alembic upgrade head
+.venv/Scripts/alembic check        # 期望输出 No new upgrade operations detected.
+```
+
+接口文档：启动后访问 `/docs`（Swagger UI）或 `/openapi.json`；仓库内 `openapi.json` 为导出快照（`python scripts/export_openapi.py` 可重新生成）。
+
+## 调用示例
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/api/ops/event-plans/generate \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"manual_inputs":{"event_title":"春季产业对接沙龙（虚构）","event_type":"industry_salon",
+       "start_at":"2026-03-12T09:30:00+08:00","end_at":"2026-03-12T12:00:00+08:00",
+       "venue_name":"会员空间 A 厅","expected_attendees":80,"speakers":["嘉宾甲（虚构）"]},
+       "goal":"让 30 家会员企业与 8 家资源方完成一轮高效对接",
+       "target_audience":"会员企业负责人与产业资源方","constraints":"场地只有半天"}'
+
+curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $TOKEN"
+```
+
+响应体（成功）：`{"job_id": "...", "status": "queued"}`，并带额度响应头 `X-Ops-Quota-Limit / X-Ops-Quota-Remaining / X-Ops-Quota-Reset`。
+
+## 校验与错误码
+
+所有非 2xx 响应统一为 `{"error": {"code", "message", "details"}}`，`message` 为中文。
+
+| 场景 | 状态码 | error.code |
+| --- | --- | --- |
+| 未带/无效/过期令牌 | 401 | `UNAUTHENTICATED` |
+| 缺少 `ops.use` 权限 | 403 | `OPS_PERMISSION_DENIED` |
+| `event_id` 与 `manual_inputs` 都没给、都给了，或其他校验失败 | 422 | `VALIDATION_ERROR` |
+| `event_id` 不存在、已删除、不在本站点 | 404 | `EVENT_NOT_FOUND` |
+| 当日生成次数超限 | 429 | `OPS_DAILY_LIMIT` |
+| 任务不存在、已软删、无权查看 | 404 | `JOB_NOT_FOUND` |
+| 模型网关返回含金额字段的草稿 | 任务 `failed` | `PLAN_MONEY_FIELD_REJECTED` |
+| 模型网关调用失败 | 任务 `failed` | `OPS_JOB_FAILED` |
+
+校验规则：`event_id` 与 `manual_inputs` 必须且只能给一个；`end_at` 必须晚于 `start_at` 且时长 ≤ 12 小时（时间必须带时区）；`expected_attendees` ∈ [1, 1000]；`event_type` 为 5 种枚举之一；`constraints` ≤ 300 字；`speakers` ≤ 20 人；未知字段直接拒绝。
+
+## 任务状态
+
+`queued → running → succeeded`，另有 `needs_input`（活动快照缺标题/类型/时间等关键信息）与 `failed`（网关异常或金额守卫拦截）。`needs_input` / `failed` 都通过 `error_message` 给出中文原因，`missing_fields` 列出待补字段。
+
+## 数据可见性
+
+任务只能被「本人」或「同 org、同 site 且具备 `site_manager` / `site_admin` 角色」的主管查看；其余情况（含任务不存在、已软删除）一律返回同样的 `404 JOB_NOT_FOUND`，避免探测任务是否存在。
+
+## 每日额度
+
+额度按「每人 + 自然日（`OPS_QUOTA_TIMEZONE`，默认 Asia/Shanghai）」计数，存于 `ops_daily_quota`，上限由 `OPS_DAILY_LIMIT` 控制（默认 20）。占用通过 `UPDATE ... WHERE used_count < limit` 完成，行不存在时在 SAVEPOINT 内插入并回退重试，多副本并发下不会超发（真实 PostgreSQL 并发用例见 `tests/test_pg_integration.py`）。超限返回 429，带 `Retry-After` 与剩余次数响应头。
+
+## 测试
+
+```bash
+.venv/Scripts/python -m pytest -m "not pg"      # 默认：SQLite，无需外部依赖
+OPS_TEST_PG_URL='postgresql+psycopg://...' OPS_TEST_PG_SCHEMA=clawhunt_2409 \
+  .venv/Scripts/python -m pytest -m pg           # 真实 PostgreSQL 16：jsonb、审计列、链路、并发额度
+.venv/Scripts/ruff check . --exclude .venv,migrations
+```
+
+覆盖：AC1/AC2/AC3/AC4 各有独立用例（见 `docs/AC-EVIDENCE.md`），另有 12 小时与 300 字边界、人数上下界、5 种枚举、naive 时间、越权与软删除、令牌签名/过期/alg=none、OpenAPI 契约等。
+
+## 与外部系统对接
+
+见 `docs/INTEGRATION.md`：S2-IAM 令牌验签替换点、S5-GW 模型网关与复核队列对接点、外发通道零调用约束、pgvector 预留说明。
+
+## 已知限制
+
+- `StubModelGateway` 是确定性的本地桩（无网络、无大模型调用），生产需替换为 S5-GW 客户端；接口与管线无需改动。
+- 生成任务执行使用 FastAPI `BackgroundTasks`（单进程内）；多副本部署时应改为消费 S5-GW 的任务队列，`ops_job_execution_mode` 已预留切换点。
+- 活动快照表 `ops_event` 由活动模块维护，本服务只读；联调时可先用 `tests/conftest.py` 的 `seed_event` 或 `scripts/demo.py` 造数。
+- 未接入 Redis：额度与任务状态都以业务库为准；若后续需要秒级限流或缓存，可在 `app/services/quota.py` 外加一层缓存而不改接口契约。
+- 复核队列的「通过/驳回」动作属 S5-GW 复核台，本仓库只负责写入 `pending_review` 草稿。

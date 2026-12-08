@@ -1,0 +1,8 @@
+# 运行时依赖（Python 3.11+）。版本用区间约束，便于私有化部署时锁补丁版本。
+fastapi>=0.115,<0.125
+uvicorn>=0.30,<0.40
+sqlalchemy>=2.0.30,<2.1
+alembic>=1.13,<2.0
+pydantic>=2.9,<3.0
+pydantic-settings>=2.4,<3.0
+psycopg[binary]>=3.2,<4.0

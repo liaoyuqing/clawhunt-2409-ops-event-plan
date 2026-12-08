@@ -1,0 +1,15 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+markers = [
+    "pg: 需要真实 PostgreSQL 16 的用例（设置 OPS_TEST_PG_URL 后运行，默认跳过）",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+# B008：FastAPI 的依赖注入就是写在默认参数里的，属于框架既有约定
+ignore = ["B008"]

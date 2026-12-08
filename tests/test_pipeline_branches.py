@@ -1,0 +1,145 @@
+"""生成管线分支：缺字段、网关异常、金额守卫、草稿落库与零发送。"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app.models import OpsEventPlanDraft
+from app.repositories import drafts as drafts_repo
+from app.services.gateway import FailingModelGateway, MoneyLeakingModelGateway, StubModelGateway
+from app.services.outbound import RecordingOutboundChannel
+from app.services.pipeline import PlanGuardError, PlanPipeline
+from tests.conftest import job_status, manual_body, post_generate
+
+
+def test_draft_goes_to_review_queue(client, employees, container):
+    """成功生成后草稿处于待复核状态，且带上模型名。"""
+    job_id = post_generate(client, employees["owner"], manual_body()).json()["job_id"]
+    status = job_status(client, employees["owner"], job_id).json()
+    assert status["status"] == "succeeded"
+    with container.session_factory() as session:
+        draft = drafts_repo.get_by_job(session, uuid.UUID(job_id))
+    assert draft is not None
+    assert draft.review_status == "pending_review"
+    assert draft.model_name == "s5-gw-stub/plan-v1"
+    assert str(draft.id) == status["draft_id"]
+    assert draft.plan["plan_title"].endswith("活动执行方案")
+
+
+def test_plan_has_no_money_fields(client, employees, container):
+    """正常草稿不含金额类字段（递归检查键名）。"""
+    job_id = post_generate(client, employees["owner"], manual_body()).json()["job_id"]
+    with container.session_factory() as session:
+        draft = drafts_repo.get_by_job(session, uuid.UUID(job_id))
+    assert draft is not None
+    PlanPipeline().assert_no_money_fields(draft.plan)
+
+
+def test_recommended_missing_fields_are_reported(client, employees, seed_event):
+    """只给 event_id 时，goal/target_audience/constraints 进入 missing_fields 但不阻断生成。"""
+    event_id = seed_event()
+    resp = post_generate(client, employees["owner"], {"event_id": str(event_id)})
+    assert resp.status_code == 202
+    payload = job_status(client, employees["owner"], resp.json()["job_id"]).json()
+    assert payload["status"] == "succeeded"
+    assert payload["missing_fields"] == ["goal", "target_audience", "constraints"]
+
+
+def test_agenda_covers_full_window():
+    """议程 4 段严格覆盖 09:30-12:00 的时间窗。"""
+    from app.services.plan_context import PlanContext
+
+    context = PlanContext(
+        kind="manual",
+        event_id=None,
+        event_title="议程窗测试（虚构）",
+        event_type="industry_salon",
+        start_at=datetime(2026, 3, 12, 1, 30, tzinfo=UTC),
+        end_at=datetime(2026, 3, 12, 4, 0, tzinfo=UTC),
+        venue_name="会员空间 A 厅",
+        expected_attendees=80,
+        speakers=("嘉宾甲（虚构）",),
+        goal=None,
+        target_audience=None,
+        constraints=None,
+    )
+    agenda = StubModelGateway().generate_event_plan(context).plan["agenda"]
+    assert len(agenda) == 4
+    assert agenda[0]["start_at"] == context.start_at.isoformat()
+    assert agenda[-1]["end_at"] == context.end_at.isoformat()
+    for previous, current in zip(agenda, agenda[1:], strict=False):
+        assert previous["end_at"] == current["start_at"]
+    assert agenda[1]["owner"] == "嘉宾甲（虚构）"
+
+
+def test_gateway_failure_marks_job_failed(app_factory, employees):
+    """网关异常 -> 任务 failed，错误码 OPS_JOB_FAILED，提示中文且不泄漏堆栈。"""
+    with TestClient(app_factory(gateway=FailingModelGateway())) as scoped:
+        job_id = post_generate(scoped, employees["owner"], manual_body()).json()["job_id"]
+        payload = job_status(scoped, employees["owner"], job_id).json()
+    assert payload["status"] == "failed"
+    assert payload["error_code"] == "OPS_JOB_FAILED"
+    assert payload["draft_id"] is None
+    assert "生成服务调用失败" in payload["error_message"]
+    assert "Traceback" not in payload["error_message"]
+
+
+def test_money_leaking_draft_is_blocked(app_factory, employees):
+    """网关返回金额字段 -> 任务 failed + PLAN_MONEY_FIELD_REJECTED，不落草稿。"""
+    with TestClient(app_factory(gateway=MoneyLeakingModelGateway())) as scoped:
+        job_id = post_generate(scoped, employees["owner"], manual_body()).json()["job_id"]
+        payload = job_status(scoped, employees["owner"], job_id).json()
+    assert payload["status"] == "failed"
+    assert payload["error_code"] == "PLAN_MONEY_FIELD_REJECTED"
+    assert "amount_cents" in payload["error_message"]
+    assert "AI 不计算金额" in payload["error_message"]
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        {"objective": "ok", "budget": 1},
+        {"objective": "ok", "nested": {"items": [{"费用": "100 元"}]}},
+        {"objective": "ok", "quote": {"单价": 10}},
+    ],
+)
+def test_money_guard_catches_nested_keys(plan):
+    """金额守卫递归检查嵌套字典与列表。"""
+    with pytest.raises(PlanGuardError):
+        PlanPipeline().assert_no_money_fields(plan)
+
+
+def test_clean_plan_passes_money_guard():
+    """不含金额键名的方案通过守卫。"""
+    PlanPipeline().assert_no_money_fields({"objective": "对接", "agenda": [{"topic": "分享"}]})
+
+
+def test_nothing_is_sent_outbound(app_factory, employees):
+    """全链路零外发：记录型通道调用次数必须为 0。"""
+    recorder = RecordingOutboundChannel()
+    with TestClient(app_factory(outbound=recorder)) as scoped:
+        job_id = post_generate(scoped, employees["owner"], manual_body()).json()["job_id"]
+        assert job_status(scoped, employees["owner"], job_id).json()["status"] == "succeeded"
+    assert recorder.calls == []
+
+
+def test_draft_is_single_per_job(client, employees, container):
+    """重复执行同一任务不会产生第二份草稿（幂等保护）。"""
+    from app.services.jobs import JobService
+
+    job_id = post_generate(client, employees["owner"], manual_body()).json()["job_id"]
+    service = JobService(
+        container.session_factory,
+        container.pipeline,
+        container.gateway,
+        container.clock,
+    )
+    service.run(uuid.UUID(job_id))
+    with container.session_factory() as session:
+        rows = session.execute(select(OpsEventPlanDraft)).scalars().all()
+    assert len(rows) == 1

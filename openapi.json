@@ -1,0 +1,563 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "会员空间平台 · 运营辅助接口",
+    "description": "活动方案生成（POST /api/ops/event-plans/generate）与生成任务状态查询（GET /api/ops/jobs/{job_id}）。生成结果只进入人工复核队列，不对外发送；接口不计算任何金额。",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/ops/event-plans/generate": {
+      "post": {
+        "tags": [
+          "运营辅助 · 活动方案生成"
+        ],
+        "summary": "提交活动方案生成任务",
+        "description": "校验通过后创建生成任务并立即返回 202。event_id 与 manual_inputs 必须且只能提供一个；manual_inputs 的 end_at 必须晚于 start_at 且时长不超过 12 小时；expected_attendees 取值 1-1000；event_type 限于 5 种枚举；constraints 不超过 300 字。每人每日上限由 OPS_DAILY_LIMIT 控制（默认 20 次），超限返回 429 且 error.code 为 OPS_DAILY_LIMIT。接口只产生复核队列草稿，不对外发送，也不计算任何金额。",
+        "operationId": "generate_event_plan_api_ops_event_plans_generate_post",
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventPlanGenerateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerateAcceptedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未携带或无效的访问令牌",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "缺少 ops.use 权限",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "活动不存在或不在当前站点",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验未通过（含 event_id/manual_inputs 二选一、时间窗、人数、类型、约束字数）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "当日生成次数已达上限，error.code 为 OPS_DAILY_LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ops/jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "运营辅助 · 生成任务"
+        ],
+        "summary": "查询生成任务状态",
+        "description": "返回 status、draft_id、missing_fields 与中文 error_message。只能查询本人任务，或本人为同一 site 主管时查询本 site 任务；不可见的任务与不存在的任务返回同样的 404，避免泄露任务是否存在。",
+        "operationId": "get_job_api_ops_jobs__job_id__get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未携带或无效的访问令牌",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "任务不存在或无权查看",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "机器可读错误码，如 OPS_DAILY_LIMIT"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "中文提示"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorBody",
+        "description": "错误对象。"
+      },
+      "ErrorEnvelope": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBody"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "ErrorEnvelope",
+        "description": "所有非 2xx 响应的统一结构。"
+      },
+      "EventPlanGenerateRequest": {
+        "properties": {
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id",
+            "description": "已有活动 id（与 manual_inputs 二选一）"
+          },
+          "manual_inputs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManualInputs"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "新建活动的输入（与 event_id 二选一）"
+          },
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal",
+            "description": "本次活动的目标"
+          },
+          "target_audience": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Audience",
+            "description": "目标受众画像"
+          },
+          "constraints": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Constraints",
+            "description": "约束条件，不超过 300 字"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "EventPlanGenerateRequest",
+        "description": "POST /api/ops/event-plans/generate 的请求体。\n\nevent_id 与 manual_inputs 必须且只能给一个；goal/target_audience/constraints 为方案目标语料，\n缺失不阻断生成，会通过任务的 missing_fields 回传，提示补全后重新生成。"
+      },
+      "GenerateAcceptedResponse": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id",
+            "description": "任务 id，用于轮询状态"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "任务状态，受理时为 queued"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "status"
+        ],
+        "title": "GenerateAcceptedResponse",
+        "description": "202 响应体：任务已受理。"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "JobStatusResponse": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "queued/running/succeeded/needs_input/failed"
+          },
+          "draft_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Id",
+            "description": "复核队列草稿 id，未产出时为 null"
+          },
+          "missing_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Fields",
+            "description": "缺失或建议补全的输入字段（阻塞时为 needs_input 的依据）"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message",
+            "description": "失败原因（中文），成功时为 null"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "失败错误码，成功时为 null"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "description": "event（已有活动）或 manual（手工输入）"
+          },
+          "event_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Id",
+            "description": "关联活动 id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "kind",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "JobStatusResponse",
+        "description": "GET /api/ops/jobs/{job_id} 的响应体。"
+      },
+      "ManualInputs": {
+        "properties": {
+          "event_title": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Event Title",
+            "description": "活动标题"
+          },
+          "event_type": {
+            "type": "string",
+            "enum": [
+              "industry_salon",
+              "investment_roadshow",
+              "policy_briefing",
+              "enterprise_visit",
+              "annual_summit"
+            ],
+            "title": "Event Type",
+            "description": "活动类型，5 种枚举之一：industry_salon、investment_roadshow、policy_briefing、enterprise_visit、annual_summit"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start At",
+            "description": "开始时间，必须带时区（如 2026-03-12T09:30:00+08:00）"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End At",
+            "description": "结束时间，必须带时区且晚于开始时间"
+          },
+          "venue_name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Venue Name",
+            "description": "场地名称"
+          },
+          "expected_attendees": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Expected Attendees",
+            "description": "预计参会人数，1-1000"
+          },
+          "speakers": {
+            "items": {
+              "type": "string",
+              "maxLength": 60,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Speakers",
+            "description": "拟邀请嘉宾名单"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "event_title",
+          "event_type",
+          "start_at",
+          "end_at",
+          "venue_name",
+          "expected_attendees"
+        ],
+        "title": "ManualInputs",
+        "description": "新建活动的输入。用于 event_id 缺失时的 manual_inputs 分支。"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}
