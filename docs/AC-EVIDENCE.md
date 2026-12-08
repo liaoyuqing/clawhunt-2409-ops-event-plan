@@ -75,3 +75,8 @@ alembic upgrade head      # 再次升级成功
 
 - 用例 `tests/test_pipeline_branches.py::test_unexpected_error_in_pipeline_still_lands_in_failed`：执行体抛未预期异常后任务为 `failed`、`error_code = OPS_JOB_FAILED`，不会停在 `running`。
 - 用例 `tests/test_pipeline_branches.py::test_stale_running_job_is_reaped_as_timeout`：把任务的 `started_at` 前推 2 小时后，`reap_stale()` 回收 1 条，查询返回 `failed` / `OPS_JOB_TIMEOUT`。
+
+
+## 离线自检（不连库、不联网）
+
+`python scripts/selftest.py` → `selftest: passed=25 failed=0`，退出码 0。覆盖：来源互斥、时间窗（早于/等于/超 12 小时/恰好 12 小时）、人数边界（0/1/1001）、枚举外类型、三字段 301 与 300 字、naive 时间、嘉宾 21 人、可见性四种身份（本人 / 同站点普通同事 / 同站点主管 / 异站点主管）、金额键名拦截、goal 与 target_audience 进入草稿、议程 4 段、桩网关确定性。

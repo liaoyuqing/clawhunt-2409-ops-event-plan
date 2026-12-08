@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -26,6 +27,8 @@ from app.repositories import jobs as jobs_repo
 from app.security.iam import Principal
 from app.services.gateway import ModelGatewayPort
 from app.services.pipeline import PlanGuardError, PlanPipeline
+
+logger = logging.getLogger(__name__)
 
 
 class JobService:
@@ -80,13 +83,10 @@ class JobService:
 
             try:
                 self._execute(session, job)
-            except Exception as exc:  # 任何未预期异常都必须落成终态，避免任务永久停在 running
-                self._fail(
-                    session,
-                    job,
-                    CODE_JOB_FAILED,
-                    f"生成任务异常中断（{type(exc).__name__}），未产出草稿，请重新提交",
-                )
+            except Exception:  # 任何未预期异常都必须落成终态，避免任务永久停在 running
+                # 细节只进服务端日志；返回给调用方的文案不含异常类名与堆栈
+                logger.exception("生成任务异常中断 job_id=%s", job_id)
+                self._fail(session, job, CODE_JOB_FAILED, "生成任务异常中断，未产出草稿，请重新提交")
         finally:
             session.close()
 

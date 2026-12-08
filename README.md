@@ -95,12 +95,20 @@ curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $T
 
 ## 测试
 
+不需要数据库与网络的离线自检（25 项断言，覆盖校验规则、可见性、金额守卫、网关确定性）：
+
+```bash
+.venv/Scripts/python scripts/selftest.py        # selftest: passed=25 failed=0
+```
+
 ```bash
 .venv/Scripts/python -m pytest -m "not pg"      # 默认：SQLite，82 passed
 OPS_TEST_PG_URL='postgresql+psycopg://...' OPS_TEST_PG_SCHEMA=clawhunt_2409 \
   .venv/Scripts/python -m pytest -m pg           # 真实 PostgreSQL 16：jsonb、审计列、链路、并发额度
 .venv/Scripts/ruff check . --exclude .venv,migrations
 ```
+
+本轮实测的依赖版本（`requirements*.txt` 给区间，便于私有化部署锁补丁版）：fastapi 0.124.4 / pydantic 2.14.4 / pydantic-settings 2.16.4 / SQLAlchemy 2.0.59 / alembic 1.20.1 / psycopg 3.3.10 / uvicorn 0.39.0 / pytest 8.4.2 / httpx 0.28.1；纯 wheel，装依赖之外不需要任何系统级组件。
 
 覆盖：AC1/AC2/AC3/AC4 各有独立用例（见 `docs/AC-EVIDENCE.md`），另有 12 小时与 300 字边界、人数上下界、5 种枚举、naive 时间、越权与软删除、令牌签名/过期/alg=none、OpenAPI 契约等。
 
