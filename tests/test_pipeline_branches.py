@@ -177,3 +177,23 @@ def test_stale_running_job_is_reaped_as_timeout(client, employees, container):
     payload = job_status(client, employees["owner"], job_id).json()
     assert payload["status"] == "failed"
     assert payload["error_code"] == "OPS_JOB_TIMEOUT"
+
+def test_scheduling_failure_falls_back_to_inline_run(app_factory, employees, monkeypatch):
+    """后台排队失败时退化为同步执行：任务不会永远停在 queued。"""
+    from starlette.background import BackgroundTasks
+
+    app = app_factory()
+    with TestClient(app) as scoped:
+        box = app.state.container
+
+        def broken_add_task(self, *args, **kwargs):
+            raise RuntimeError("模拟排队失败")
+
+        monkeypatch.setattr(BackgroundTasks, "add_task", broken_add_task)
+        resp = post_generate(scoped, employees["owner"], manual_body())
+        assert resp.status_code == 202
+        payload = job_status(scoped, employees["owner"], resp.json()["job_id"]).json()
+        assert payload["status"] == "succeeded"
+        assert payload["draft_id"] is not None
+        assert box is not None
+

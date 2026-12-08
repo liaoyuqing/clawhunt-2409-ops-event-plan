@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, BackgroundTasks, Depends
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -17,6 +19,7 @@ from app.security.iam import Principal
 from app.services.quota import quota_headers, retry_after_seconds
 
 router = APIRouter(tags=["运营辅助 · 活动方案生成"])
+logger = logging.getLogger(__name__)
 
 ERROR_RESPONSES = {
     401: {"model": ErrorEnvelope, "description": "未携带或无效的访问令牌"},
@@ -92,20 +95,30 @@ def generate_event_plan(
         request_payload["manual_inputs"] = payload.manual_inputs.model_dump(mode="json")
     kind = "event" if event is not None else "manual"
 
-    job = container.jobs.submit(
-        session,
-        principal=principal,
-        kind=kind,
-        event_id=event.id if event is not None else None,
-        request_payload=request_payload,
-    )
-    session.commit()
+    try:
+        job = container.jobs.submit(
+            session,
+            principal=principal,
+            kind=kind,
+            event_id=event.id if event is not None else None,
+            request_payload=request_payload,
+        )
+        session.commit()
+    except Exception:
+        # 额度 +1 与本事务同生共死：建任务失败就整体回滚，不留下「扣了额度却没有任务」的记录
+        session.rollback()
+        raise
     job_id = job.id
 
     if container.settings.ops_job_execution_mode == "inline":
         container.jobs.run(job_id)
     else:
-        background_tasks.add_task(container.jobs.run, job_id)
+        # 排队失败也要保证任务被执行：退化为同步执行，绝不留一个永远 queued 的任务
+        try:
+            background_tasks.add_task(container.jobs.run, job_id)
+        except Exception:
+            logger.exception("后台任务排队失败，改为同步执行 job_id=%s", job_id)
+            container.jobs.run(job_id)
 
     return JSONResponse(
         status_code=202,

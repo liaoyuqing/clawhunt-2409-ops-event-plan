@@ -3,8 +3,8 @@
 环境：Python 3.11.9 / pytest 8.4.2 / FastAPI 0.124.4 / SQLAlchemy 2.0.59；真实库 PostgreSQL 16.16（pgvector 0.8.7）。
 
 ```bash
-python -m pytest -m "not pg"     # 82 passed, 4 deselected
-OPS_TEST_PG_URL=... OPS_TEST_PG_SCHEMA=clawhunt_2409 python -m pytest -m pg   # 4 passed, 82 deselected
+python -m pytest -m "not pg"     # 84 passed, 4 deselected
+OPS_TEST_PG_URL=... OPS_TEST_PG_SCHEMA=clawhunt_2409 python -m pytest -m pg   # 4 passed, 84 deselected
 ruff check .                                # All checks passed!
 ```
 
@@ -44,6 +44,8 @@ ruff check .                                # All checks passed!
 | 同一任务、不存在任务、非 UUID | `test_jobs_visibility.py` 中 4 例 | 前两者 404 且响应体完全一致；非 UUID 为 422 |
 | 软删除任务 | `::test_soft_deleted_job_returns_404` | 404 |
 | 第 21 次被拒后不落任务 | `test_quota_limit.py::test_rejected_request_does_not_create_job` | `ops_generation_job` 行数不变 |
+| 建任务失败不吞额度 | `test_quota_limit.py::test_quota_is_released_when_job_creation_fails` | `submit` 抛异常 → 500；`ops_daily_quota` 无行或 `used_count == 0`；`ops_generation_job` 无行；恢复后下一次仍 202 且 `X-Ops-Quota-Remaining: 19` |
+| 后台排队失败退化同步执行 | `test_pipeline_branches.py::test_scheduling_failure_falls_back_to_inline_run` | 打桩 `BackgroundTasks.add_task` 抛异常 → 仍 202 且任务终态 `succeeded`、`draft_id` 非空 |
 | 额度按用户隔离、跨日重置、可配置 | `::test_quota_is_per_user`、`::test_quota_resets_on_next_day`、`::test_daily_limit_is_configurable` | 均 PASSED |
 | 生成链路不对外发送 | `tests/test_pipeline_branches.py::test_nothing_is_sent_outbound` | 外发通道调用次数为 0 |
 | 网关返回金额字段 | `::test_money_field_marks_job_failed` | 任务 `failed` + `PLAN_MONEY_FIELD_REJECTED`，草稿不入库 |

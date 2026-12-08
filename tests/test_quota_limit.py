@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.clock import FixedClock
 from app.models import OpsDailyQuota
+from app.services.jobs import JobService
 from tests.conftest import error_code, manual_body, post_generate
 
 # 2026-03-12 02:00 UTC = 10:00 Asia/Shanghai，稳定落在同一额度自然日
@@ -43,6 +44,32 @@ def test_rejected_request_does_not_create_job(client, employees, container):
     assert post_generate(client, employees["owner"], manual_body()).status_code == 429
     with container.session_factory() as session:
         assert len(session.execute(select(OpsGenerationJob)).scalars().all()) == 20
+
+
+def test_quota_is_released_when_job_creation_fails(app_factory, employees):
+    """建任务失败时额度不被吞掉：+1 与 job 行同事务，异常回滚后额度行不增加。"""
+    from app.models import OpsGenerationJob
+
+    app = app_factory()
+    with TestClient(app, raise_server_exceptions=False) as broken:
+        box = app.state.container
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("模拟建任务失败")
+
+        box.jobs.submit = boom
+        resp = post_generate(broken, employees["owner"], manual_body())
+        assert resp.status_code == 500
+        with box.session_factory() as session:
+            quota = session.execute(select(OpsDailyQuota)).scalars().one_or_none()
+            assert quota is None or quota.used_count == 0
+            assert session.execute(select(OpsGenerationJob)).scalars().all() == []
+
+        # 换回真实实现后可正常建任务，剩余 19 说明只扣了这一次、没被吞
+        box.jobs.submit = JobService.submit.__get__(box.jobs)
+        ok = post_generate(broken, employees["owner"], manual_body())
+        assert ok.status_code == 202
+        assert ok.headers["X-Ops-Quota-Remaining"] == "19"
 
 
 def test_quota_is_per_user(client, employees):

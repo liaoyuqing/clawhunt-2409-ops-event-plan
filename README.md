@@ -102,7 +102,7 @@ curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $T
 ```
 
 ```bash
-.venv/Scripts/python -m pytest -m "not pg"      # 默认：SQLite，82 passed
+.venv/Scripts/python -m pytest -m "not pg"      # 默认：SQLite，84 passed
 OPS_TEST_PG_URL='postgresql+psycopg://...' OPS_TEST_PG_SCHEMA=clawhunt_2409 \
   .venv/Scripts/python -m pytest -m pg           # 真实 PostgreSQL 16：jsonb、审计列、链路、并发额度
 .venv/Scripts/ruff check .
