@@ -234,3 +234,20 @@ def test_event_based_request_uses_event_snapshot(client, employees, seed_event, 
         assert draft is not None
         assert draft.plan["plan_title"].startswith("年度会员峰会")
         assert draft.plan["objective"] == "完成会员招募"
+
+
+@pytest.mark.parametrize("field", ["goal", "target_audience"])
+def test_plan_text_field_over_300_chars_returns_422(client, employees, field):
+    """goal / target_audience 与 constraints 同一上限：301 字必须拒绝。"""
+    body = manual_body(**{field: "约" * 301})
+    resp = post_generate(client, employees["owner"], body)
+    assert resp.status_code == 422
+    assert error_code(resp) == "VALIDATION_ERROR"
+
+
+@pytest.mark.parametrize("field", ["goal", "target_audience"])
+def test_plan_text_field_exactly_300_chars_is_accepted(client, employees, field):
+    """边界：恰好 300 字应通过。"""
+    body = manual_body(**{field: "约" * 300})
+    resp = post_generate(client, employees["owner"], body)
+    assert resp.status_code == 202

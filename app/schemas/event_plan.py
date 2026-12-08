@@ -72,8 +72,12 @@ class EventPlanGenerateRequest(BaseModel):
 
     event_id: uuid.UUID | None = Field(default=None, description="已有活动 id（与 manual_inputs 二选一）")
     manual_inputs: ManualInputs | None = Field(default=None, description="新建活动的输入（与 event_id 二选一）")
-    goal: str | None = Field(default=None, max_length=500, description="本次活动的目标")
-    target_audience: str | None = Field(default=None, max_length=300, description="目标受众画像")
+    goal: str | None = Field(
+        default=None, max_length=CONSTRAINTS_MAX_CHARS, description="本次活动的目标，不超过 300 字"
+    )
+    target_audience: str | None = Field(
+        default=None, max_length=CONSTRAINTS_MAX_CHARS, description="目标受众画像，不超过 300 字"
+    )
     constraints: str | None = Field(
         default=None, max_length=CONSTRAINTS_MAX_CHARS, description="约束条件，不超过 300 字"
     )
