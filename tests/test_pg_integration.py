@@ -147,3 +147,53 @@ def test_quota_last_slot_concurrency_on_postgres(pg: Settings):
         assert used == 20
     finally:
         engine.dispose()
+
+
+def test_quota_admits_exactly_limit_under_21_threads(pg: Settings):
+    """真实 PG 上 21 个线程同时抢 20 个额度：恰好 20 个成功、1 个被拒，used_count 停在 20。"""
+    engine = build_engine(pg.database_url)
+    org = uuid.UUID("22222222-2222-4222-8222-222222222222")
+    day = datetime(2026, 3, 13, tzinfo=UTC).date()
+    user = "user-21-threads"
+    try:
+        from sqlalchemy.orm import sessionmaker
+
+        factory = sessionmaker(bind=engine, expire_on_commit=False)
+
+        def attempt() -> bool:
+            session = factory()
+            try:
+                state = quota_repo.consume(
+                    session,
+                    org_id=org,
+                    site_id=None,
+                    user_id=user,
+                    quota_date=day,
+                    limit=20,
+                    now=datetime.now(UTC),
+                    resets_at=datetime(2026, 3, 14, tzinfo=UTC),
+                )
+                session.commit()
+                return state.allowed
+            finally:
+                session.close()
+
+        with ThreadPoolExecutor(max_workers=21) as pool:
+            futures = [pool.submit(attempt) for _ in range(21)]
+            results = [future.result() for future in futures]
+        assert results.count(True) == 20
+        assert results.count(False) == 1
+        with engine.connect() as conn:
+            used = conn.execute(
+                text("select used_count from ops_daily_quota where user_id = :user and quota_date = :day"),
+                {"user": user, "day": day},
+            ).scalar_one()
+        assert used == 20
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text("select count(*) from ops_daily_quota where user_id = :user"),
+                {"user": user},
+            ).scalar_one()
+        assert rows == 1
+    finally:
+        engine.dispose()
