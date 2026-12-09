@@ -105,6 +105,22 @@ def test_cross_org_supervisor_gets_404(client, employees):
     assert resp.status_code == 404
 
 
+def test_site_supervisor_without_ops_use_can_still_read_job(client, employees, container):
+    """AC4 关键边界：站点主管即使没有 ops.use，也能查到本 site 的任务。
+
+    ops.use 只决定能否「发起」生成；若把它加在查询端点上，没有该权限的站点主管
+    就查不了自己站点的任务，与工单「本人或本站主管可见」的口径冲突。
+    """
+    job_id = _create_job_row(container, employees["owner"])
+    supervisor = employees["site_manager_without_ops_use"]
+    resp = job_status(client, supervisor, job_id)
+    assert resp.status_code == 200
+    assert resp.json()["job_id"] == job_id
+
+    # 同一身份查同站普通同事的任务也允许（本站主管口径）
+    peer_id = _create_job_row(container, employees["colleague"])
+    assert job_status(client, supervisor, peer_id).status_code == 200
+
 def test_query_does_not_require_ops_permission(client, employees, container):
     """AC4：查询端点只认数据范围，不校验 ops.use。
 
@@ -120,6 +136,19 @@ def test_query_does_not_require_ops_permission(client, employees, container):
     mine = job_status(client, employees["owner_without_ops_use"], own_id)
     assert mine.status_code == 200 and mine.json()["job_id"] == own_id
 
+
+def test_unknown_error_code_falls_back_to_generic_chinese_message(client, employees, container):
+    """白名单以外的错误码：统一回固定中文兜底话术，不透出库内原文。"""
+    job_id = _create_job_row(container, employees["owner"])
+    with container.session_factory() as session:
+        job = session.get(OpsGenerationJob, uuid.UUID(job_id))
+        job.status, job.error_code = "failed", "OPS_SOMETHING_NEW"
+        job.error_message = "Traceback: connect to internal queue endpoint failed"
+        session.commit()
+    payload = job_status(client, employees["owner"], job_id).json()
+    assert payload["error_code"] == "OPS_SOMETHING_NEW"
+    assert payload["error_message"] == "生成未完成，请稍后重试"
+    assert "Traceback" not in payload["error_message"]
 
 def test_error_message_is_never_the_raw_internal_text(client, employees, container):
     """失败任务的 error_message 只回白名单文案，不把库里原文透给调用方。"""
@@ -166,4 +195,6 @@ def test_needs_input_job_reports_missing_fields(client, employees, seed_event):
     assert payload["status"] == "needs_input"
     assert "title" in payload["missing_fields"]
     assert payload["draft_id"] is None
-    assert payload["error_message"] is None or "补全" in payload["error_message"]
+    # error_message 走白名单固定文案：缺哪些字段由 missing_fields 给出，不回显内部细节
+    assert payload["error_message"] == "输入信息不完整，请按 missing_fields 补全后重新提交"
+    assert "title" not in payload["error_message"]

@@ -14,7 +14,7 @@
 | `org_id` | 组织 id（UUID），所有查询按它隔离 |
 | `site_id` | 站点 id（UUID，可空），数据范围到站点 |
 | `roles` | 角色列表，`site_manager` / `site_admin` 视为站点主管 |
-| `permissions` | 权限列表，本接口要求 `ops.use` |
+| `permissions` | 权限列表。`POST /api/ops/event-plans/generate`（发起生成）要求 `ops.use`；`GET /api/ops/jobs/{job_id}`（查询任务）只要求已登录，可见性由数据范围决定，不校验 `ops.use` |
 | `iss` / `aud` | 分别是 `IAM_JWT_ISSUER`（默认 `s2-iam`）与 `IAM_JWT_AUDIENCE`（默认 `member-space-ops`） |
 | `exp` / `nbf` | 过期与生效时间，允许 `IAM_JWT_LEEWAY_SECONDS`（默认 30 秒）时钟偏差 |
 
@@ -36,7 +36,7 @@ class JwksTokenVerifier:
 ### 数据范围口径
 
 - 写：`org_id` / `site_id` 一律取自令牌，不接受请求体传入。
-- 读：本人可读自己的任务；同 org + 同 site 且角色为主管时可读本站点任务；其他一律 404（不区分「不存在」与「无权」）。
+- 读：本人可读自己的任务；同 org + 同 site 且角色为主管时可读本站点任务；其他一律 404（不区分「不存在」与「无权」）。查询端点不校验 `ops.use`——该权限只约束「发起生成」，因此没有 `ops.use` 的站点主管仍可查看本站任务。
 
 ## 2. S5-GW：模型网关与复核队列
 

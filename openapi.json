@@ -12,7 +12,7 @@
           "运营辅助 · 活动方案生成"
         ],
         "summary": "提交活动方案生成任务",
-        "description": "校验通过后创建生成任务并立即返回 202。event_id 与 manual_inputs 必须且只能提供一个；manual_inputs 的 end_at 必须晚于 start_at 且时长不超过 12 小时；expected_attendees 取值 1-1000；event_type 限于 5 种枚举；constraints 不超过 300 字。每人每日上限由 OPS_DAILY_LIMIT 控制（默认 20 次），超限返回 429 且 error.code 为 OPS_DAILY_LIMIT。接口只产生复核队列草稿，不对外发送，也不计算任何金额。",
+        "description": "校验通过后创建生成任务并立即返回 202。event_id 与 manual_inputs 至少给一个（两个都给时以 event_id 为准）；manual_inputs 的 end_at 必须晚于 start_at 且时长不超过 12 小时；expected_attendees 取值 1-1000；event_type 限于 5 种枚举；constraints 不超过 300 字。调用本接口需要 ops.use 权限（缺失返回 403 OPS_PERMISSION_DENIED）；任务查询接口只校验登录态，可见性完全由数据范围决定。每人每日上限由 OPS_DAILY_LIMIT 控制（默认 20 次），超限返回 429 且 error.code 为 OPS_DAILY_LIMIT。接口只产生复核队列草稿，不对外发送，也不计算任何金额。",
         "operationId": "generate_event_plan_api_ops_event_plans_generate_post",
         "parameters": [
           {
@@ -112,7 +112,7 @@
           "运营辅助 · 生成任务"
         ],
         "summary": "查询生成任务状态",
-        "description": "返回 status、draft_id、missing_fields 与中文 error_message。只能查询本人任务，或本人为同一 site 主管时查询本 site 任务；不可见的任务与不存在的任务返回同样的 404，避免泄露任务是否存在。",
+        "description": "返回 status、draft_id、missing_fields 与中文 error_message。本端点只校验登录态，不校验 ops.use：该权限只决定能否发起生成（POST）。只能查询本人任务，或本人为同一 site 主管时查询本 site 任务；不可见的任务与不存在的任务返回同样的 404，避免泄露任务是否存在。",
         "operationId": "get_job_api_ops_jobs__job_id__get",
         "parameters": [
           {
@@ -548,13 +548,6 @@
           "type": {
             "type": "string",
             "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
           }
         },
         "type": "object",

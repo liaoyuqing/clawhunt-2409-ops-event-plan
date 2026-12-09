@@ -51,9 +51,10 @@ class ManualInputs(BaseModel):
 
     @model_validator(mode="after")
     def _validate_window(self) -> ManualInputs:
-        # AC2 只承诺拒绝「早于」：等值（零时长）不违反 AC2 明文，按「时长不超过 12 小时」放行。
-        if self.end_at < self.start_at:
-            raise ValueError("end_at 不能早于 start_at")
+        # 本单范围要求「end_at 晚于 start_at」：早于必须 422（AC2 上半）；
+        # 等值（零时长）同样不满足「晚于」，一并拒绝；时长超过 12 小时按 AC2 下半拒绝。
+        if self.end_at <= self.start_at:
+            raise ValueError("end_at 必须晚于 start_at")
         duration_hours = (self.end_at - self.start_at).total_seconds() / 3600
         if duration_hours > MAX_EVENT_DURATION_HOURS:
             raise ValueError(

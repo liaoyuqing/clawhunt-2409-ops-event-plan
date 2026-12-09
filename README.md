@@ -32,7 +32,7 @@ tests/            # pytest：校验、可见性、额度、管线分支、令牌
 python -m venv .venv
 .venv/Scripts/pip install -r requirements-dev.txt        # Windows；Linux/macOS 用 .venv/bin/pip
 cp .env.example .env                                      # 填入 IAM_JWT_SECRET（>=16 位）
-.venv/Scripts/uvicorn app.asgi:app --reload --port 8000
+.venv/Scripts/uvicorn app.asgi:app --reload --port 8000      # 端口 8000，可用 --port 调整
 ```
 
 首次本地运行可用 `DATABASE_URL=sqlite+pysqlite:///./var/ops.db`（目录需先存在），或在 Python 里调用 `app.container.create_schema(engine)` 建表；生产环境请用 Alembic：
@@ -48,7 +48,8 @@ export DATABASE_URL='postgresql+psycopg://<user>:<password>@<host>:5432/<db>'
 ## 调用示例
 
 ```bash
-curl -s -X POST http://127.0.0.1:8000/api/ops/event-plans/generate \
+# BASE 指向本服务监听地址（默认端口 8000），示例：BASE=http://<本机或网关地址>:8000
+curl -s -X POST "$BASE/api/ops/event-plans/generate" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"manual_inputs":{"event_title":"春季产业对接沙龙（虚构）","event_type":"industry_salon",
        "start_at":"2026-03-12T09:30:00+08:00","end_at":"2026-03-12T12:00:00+08:00",
@@ -56,7 +57,7 @@ curl -s -X POST http://127.0.0.1:8000/api/ops/event-plans/generate \
        "goal":"让 30 家会员企业与 8 家资源方完成一轮高效对接",
        "target_audience":"会员企业负责人与产业资源方","constraints":"场地只有半天"}'
 
-curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $TOKEN"
+curl -s "$BASE/api/ops/jobs/<job_id>" -H "Authorization: Bearer $TOKEN"
 ```
 
 响应体（成功）：`{"job_id": "...", "status": "queued"}`，并带额度响应头 `X-Ops-Quota-Limit / X-Ops-Quota-Remaining / X-Ops-Quota-Reset`。
@@ -77,7 +78,7 @@ curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $T
 | 模型网关调用失败或生成过程异常中断 | 任务 `failed` | `OPS_JOB_FAILED` |
 | 执行进程中断、任务超过 15 分钟仍停在 `running` | 任务 `failed` | `OPS_JOB_TIMEOUT` |
 
-校验规则：`event_id` 与 `manual_inputs` 至少给一个（AC1 只要求「至少」，两个都给属合法请求，按 `event_id` 优先取值、`manual_inputs` 仅入任务快照）；`end_at` 必须晚于 `start_at` 且时长 ≤ 12 小时（时间必须带时区）；`expected_attendees` ∈ [1, 1000]；`event_type` 为 5 种枚举之一；`constraints` ≤ 300 字；`speakers` ≤ 20 人；未知字段直接拒绝。
+校验规则：`event_id` 与 `manual_inputs` 至少给一个（AC1 只要求「至少」，两个都给属合法请求，按 `event_id` 优先取值、`manual_inputs` 仅入任务快照）；`end_at` 必须严格晚于 `start_at`（早于或等于都 422）且时长 ≤ 12 小时（时间必须带时区）；`expected_attendees` ∈ [1, 1000]；`event_type` 为 5 种枚举之一；`constraints` ≤ 300 字；`speakers` ≤ 20 人；未知字段直接拒绝。
 
 ## 任务状态
 
@@ -89,7 +90,7 @@ curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $T
 
 `POST /api/ops/event-plans/generate` 要求 `ops.use`（缺失即 403 `OPS_PERMISSION_DENIED`），因为它是「发起」类动作；`GET /api/ops/jobs/{job_id}` 只要求已认证，**不再校验 `ops.use`**，能否查看完全由数据范围决定：任务只能被「本人」或「同 org、同 site 且具备 `site_manager` / `site_admin` 角色」的主管查看，其余情况（含任务不存在、已软删除）一律返回同样的 `404 JOB_NOT_FOUND`，避免探测任务是否存在。
 
-失败任务的 `error_message` 走白名单文案（`PUBLIC_ERROR_MESSAGES`），网关异常类名、连接串片段与堆栈只写服务端日志，不进响应。
+失败任务的 `error_message` 走白名单文案（`PUBLIC_ERROR_MESSAGES`），网关异常类名、连接串片段与堆栈只写服务端日志，不进响应；白名单之外的错误码统一回兜底话术「生成未完成，请稍后重试」。`needs_input`（缺信息待补全）同样只回固定文案，具体缺哪些字段由 `missing_fields` 列出。
 
 ## 每日额度
 
@@ -112,7 +113,7 @@ OPS_TEST_PG_URL='postgresql+psycopg://...' OPS_TEST_PG_SCHEMA=clawhunt_2409 \
 
 本轮实测的依赖版本（`requirements*.txt` 给区间，便于私有化部署锁补丁版）：fastapi 0.124.4 / pydantic 2.14.4 / pydantic-settings 2.16.4 / SQLAlchemy 2.0.59 / alembic 1.20.1 / psycopg 3.3.10 / uvicorn 0.39.0 / pytest 8.4.2 / httpx 0.28.1；纯 wheel，装依赖之外不需要任何系统级组件。
 
-覆盖：AC1/AC2/AC3/AC4 各有独立用例（AC4 含「无 `ops.use` 的员工查自己任务 200、查他人任务 404」）（见 `docs/AC-EVIDENCE.md`），另有 12 小时与 300 字边界、人数上下界、5 种枚举、naive 时间、越权与软删除、令牌签名/过期/alg=none、OpenAPI 契约等。
+覆盖：AC1/AC2/AC3/AC4 各有独立用例（AC4 含「无 `ops.use` 的普通同事查他人任务 404、查自己任务 200」、以及「**无 `ops.use` 的站点主管仍可查本站任务 200**」）（见 `docs/AC-EVIDENCE.md`），另有 12 小时与 300 字边界、人数上下界、5 种枚举、naive 时间、越权与软删除、令牌签名/过期/alg=none、OpenAPI 契约等。
 
 ## 与外部系统对接
 

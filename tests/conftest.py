@@ -128,6 +128,10 @@ def employees(settings: Settings) -> dict[str, Employee]:
         "no_permission": mint("user-no-permission", permissions=()),
         # 能查任务但不能发起生成：用于 AC4 的数据范围用例
         "owner_without_ops_use": mint("user-owner-no-ops", permissions=()),
+        # 站点主管但没有 ops.use：查询端点不得因缺该权限而 403
+        "site_manager_without_ops_use": mint(
+            "user-site-manager-no-ops", roles=("staff", "site_manager"), permissions=()
+        ),
     }
 
 

@@ -40,8 +40,11 @@ ERROR_RESPONSES = {
     summary="提交活动方案生成任务",
     description=(
         "校验通过后创建生成任务并立即返回 202。"
-        "event_id 与 manual_inputs 必须且只能提供一个；manual_inputs 的 end_at 必须晚于 start_at 且时长不超过 12 小时；"
+        "event_id 与 manual_inputs 至少给一个（两个都给时以 event_id 为准）；"
+        "manual_inputs 的 end_at 必须晚于 start_at 且时长不超过 12 小时；"
         "expected_attendees 取值 1-1000；event_type 限于 5 种枚举；constraints 不超过 300 字。"
+        "调用本接口需要 ops.use 权限（缺失返回 403 OPS_PERMISSION_DENIED）；"
+        "任务查询接口只校验登录态，可见性完全由数据范围决定。"
         "每人每日上限由 OPS_DAILY_LIMIT 控制（默认 20 次），超限返回 429 且 error.code 为 OPS_DAILY_LIMIT。"
         "接口只产生复核队列草稿，不对外发送，也不计算任何金额。"
     ),
