@@ -23,7 +23,8 @@ ruff check .                                # All checks passed!
 - AC1：`app/schemas/event_plan.py::EventPlanGenerateRequest` 的 `model_validator` 只校验「至少给一个」，报错挂到 `manual_inputs` 字段上，因此 422 的 `details` 能同时定位两个字段。两个都给属合法请求（AC1 未禁止），由 `app/api/ops_event_plans.py` 按 `event_id` 优先取值，`manual_inputs` 仅存入任务快照；用例 `test_both_sources_uses_event_id` 断言 202 且任务 `kind=event`。
 - AC2：`app/schemas/event_plan.py::ManualInputs` 的 `model_validator(mode="after")` 只判 `end_at < start_at`（AC2 明文只承诺拒绝「早于」；等值按「时长不超过 12 小时」放行，用例 `test_end_at_equals_start_at_is_accepted` 断言 202），再判 `end_at - start_at > 12h`；时间用 `AwareDatetime`，naive 时间直接 422。
 - AC3：`app/services/quota.py::DailyQuotaService.consume` 走 `UPDATE ops_daily_quota SET used_count = used_count + 1 WHERE user_id = :u AND quota_date = :d AND used_count < limit`，行不存在时在 SAVEPOINT 内插入；未命中即抛 429，`Retry-After` 由 `retry_after_seconds` 算出。
-- AC4：`app/api/ops_jobs.py` 用统一的 `can_view` 判断（本人，或同 org + 同 site 且角色为主管），不可见与不存在都返回同一 `404 JOB_NOT_FOUND`（`message` 为「任务不存在或无权查看」）。
+- AC4：`app/api/ops_jobs.py::get_job` 只依赖 `get_principal`（已认证），**不校验 `ops.use`**——该权限只决定能否发起生成；能否查看由 `can_view`（本人，或同 org + 同 site 且角色为主管）决定，不可见与不存在都返回同一 `404 JOB_NOT_FOUND`（`message` 为「任务不存在或无权查看」）。用例 `test_query_does_not_require_ops_permission` 用无 `ops.use` 的员工验证：查他人任务 404、查自己任务 200。
+- 响应脱敏：`error_message` 不再回库内原文，改走 `PUBLIC_ERROR_MESSAGES` 白名单（`client_safe_message`），网关异常类名、连接串片段、堆栈只留在服务端日志（`test_error_message_is_never_the_raw_internal_text`、`test_gateway_failure_marks_job_failed`）。
 
 ## 边界与反向证据
 

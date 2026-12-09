@@ -126,6 +126,8 @@ def employees(settings: Settings) -> dict[str, Employee]:
         "other_site_manager": mint("user-other-site-manager", site_id=SITE_B, roles=("staff", "site_manager")),
         "cross_org_manager": mint("user-cross-org", org_id=ORG_B, roles=("site_manager",)),
         "no_permission": mint("user-no-permission", permissions=()),
+        # 能查任务但不能发起生成：用于 AC4 的数据范围用例
+        "owner_without_ops_use": mint("user-owner-no-ops", permissions=()),
     }
 
 

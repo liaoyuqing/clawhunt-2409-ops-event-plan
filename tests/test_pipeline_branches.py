@@ -85,8 +85,9 @@ def test_gateway_failure_marks_job_failed(app_factory, employees):
     assert payload["status"] == "failed"
     assert payload["error_code"] == "OPS_JOB_FAILED"
     assert payload["draft_id"] is None
-    assert "生成服务调用失败" in payload["error_message"]
-    assert "Traceback" not in payload["error_message"]
+    # 对外文案走白名单，异常类名与堆栈只留在服务端日志
+    assert payload["error_message"] == "生成任务失败，未产出草稿，请稍后重试"
+    assert "Traceback" not in payload["error_message"] and "RuntimeError" not in payload["error_message"]
 
 
 def test_money_leaking_draft_is_blocked(app_factory, employees):
@@ -96,8 +97,9 @@ def test_money_leaking_draft_is_blocked(app_factory, employees):
         payload = job_status(scoped, employees["owner"], job_id).json()
     assert payload["status"] == "failed"
     assert payload["error_code"] == "PLAN_MONEY_FIELD_REJECTED"
-    assert "amount_cents" in payload["error_message"]
-    assert "AI 不计算金额" in payload["error_message"]
+    # 金额字段名与守卫原文不外泄，只给固定文案
+    assert payload["error_message"] == "方案内容未通过校验，未产出草稿"
+    assert "amount_cents" not in payload["error_message"]
 
 
 @pytest.mark.parametrize(

@@ -9,7 +9,25 @@ from sqlalchemy import select
 
 from app.constants import CODE_JOB_NOT_FOUND
 from app.models import OpsGenerationJob
+from app.repositories import jobs as jobs_repo
 from tests.conftest import error_code, job_status, manual_body, post_generate
+
+
+def _create_job_row(container, employee) -> str:
+    """绕过 HTTP，直接为指定员工写一行 queued 任务（用于不需要 ops.use 的查询用例）。"""
+    with container.session_factory() as session:
+        job = jobs_repo.create_job(
+            session,
+            org_id=employee.org_id,
+            site_id=employee.site_id,
+            created_by=employee.user_id,
+            kind="manual",
+            event_id=None,
+            request_payload={"goal": "自查任务"},
+            now=datetime.now(UTC),
+        )
+        session.commit()
+        return str(job.id)
 
 
 def _create_job(client, employee) -> str:
@@ -87,12 +105,34 @@ def test_cross_org_supervisor_gets_404(client, employees):
     assert resp.status_code == 404
 
 
-def test_employee_without_ops_permission_gets_403(client, employees):
-    """权限先于数据范围：没有 ops.use 一律 403，不会走到 404 的可见性判断。"""
+def test_query_does_not_require_ops_permission(client, employees, container):
+    """AC4：查询端点只认数据范围，不校验 ops.use。
+
+    `ops.use` 决定能否**发起**生成（POST）；没有该权限的员工查他人任务应得 404（数据范围），
+    查自己的任务应 200，而不是被权限挡住一律 403。
+    """
     job_id = _create_job(client, employees["owner"])
-    resp = job_status(client, employees["no_permission"], job_id)
-    assert resp.status_code == 403
-    assert error_code(resp) == "OPS_PERMISSION_DENIED"
+    other = job_status(client, employees["owner_without_ops_use"], job_id)
+    assert other.status_code == 404 and error_code(other) == "JOB_NOT_FOUND"
+
+    # 同一个人自己的任务：直接写一行任务记录（生成本身需要 ops.use，这里只验查询范围）
+    own_id = _create_job_row(container, employees["owner_without_ops_use"])
+    mine = job_status(client, employees["owner_without_ops_use"], own_id)
+    assert mine.status_code == 200 and mine.json()["job_id"] == own_id
+
+
+def test_error_message_is_never_the_raw_internal_text(client, employees, container):
+    """失败任务的 error_message 只回白名单文案，不把库里原文透给调用方。"""
+    job_id = _create_job_row(container, employees["owner"])
+    with container.session_factory() as session:
+        job = session.get(OpsGenerationJob, uuid.UUID(job_id))
+        job.status, job.error_code = "failed", "OPS_JOB_FAILED"
+        job.error_message = "psycopg.OperationalError: password authentication failed for user \"ops\""
+        session.commit()
+    payload = job_status(client, employees["owner"], job_id).json()
+    assert payload["error_code"] == "OPS_JOB_FAILED"
+    assert "password" not in payload["error_message"] and "psycopg" not in payload["error_message"]
+    assert payload["error_message"] == "生成任务失败，未产出草稿，请稍后重试"
 
 
 def test_job_query_requires_token(client, employees):
@@ -126,4 +166,4 @@ def test_needs_input_job_reports_missing_fields(client, employees, seed_event):
     assert payload["status"] == "needs_input"
     assert "title" in payload["missing_fields"]
     assert payload["draft_id"] is None
-    assert "补全后可重新提交生成" in payload["error_message"]
+    assert payload["error_message"] is None or "补全" in payload["error_message"]

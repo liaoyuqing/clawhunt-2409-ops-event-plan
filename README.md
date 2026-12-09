@@ -87,7 +87,9 @@ curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $T
 
 ## 数据可见性
 
-两个接口都先过 `ops.use` 权限（缺失即 403 `OPS_PERMISSION_DENIED`），再判数据范围：任务只能被「本人」或「同 org、同 site 且具备 `site_manager` / `site_admin` 角色」的主管查看；其余情况（含任务不存在、已软删除）一律返回同样的 `404 JOB_NOT_FOUND`，避免探测任务是否存在。
+`POST /api/ops/event-plans/generate` 要求 `ops.use`（缺失即 403 `OPS_PERMISSION_DENIED`），因为它是「发起」类动作；`GET /api/ops/jobs/{job_id}` 只要求已认证，**不再校验 `ops.use`**，能否查看完全由数据范围决定：任务只能被「本人」或「同 org、同 site 且具备 `site_manager` / `site_admin` 角色」的主管查看，其余情况（含任务不存在、已软删除）一律返回同样的 `404 JOB_NOT_FOUND`，避免探测任务是否存在。
+
+失败任务的 `error_message` 走白名单文案（`PUBLIC_ERROR_MESSAGES`），网关异常类名、连接串片段与堆栈只写服务端日志，不进响应。
 
 ## 每日额度
 
@@ -102,7 +104,7 @@ curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $T
 ```
 
 ```bash
-.venv/Scripts/python -m pytest -m "not pg"      # 默认：SQLite，85 passed
+.venv/Scripts/python -m pytest -m "not pg"      # 默认：SQLite，86 passed
 OPS_TEST_PG_URL='postgresql+psycopg://...' OPS_TEST_PG_SCHEMA=clawhunt_2409 \
   .venv/Scripts/python -m pytest -m pg           # 真实 PostgreSQL 16：jsonb、审计列、链路、并发额度、执行权抢占
 .venv/Scripts/ruff check .
@@ -110,7 +112,7 @@ OPS_TEST_PG_URL='postgresql+psycopg://...' OPS_TEST_PG_SCHEMA=clawhunt_2409 \
 
 本轮实测的依赖版本（`requirements*.txt` 给区间，便于私有化部署锁补丁版）：fastapi 0.124.4 / pydantic 2.14.4 / pydantic-settings 2.16.4 / SQLAlchemy 2.0.59 / alembic 1.20.1 / psycopg 3.3.10 / uvicorn 0.39.0 / pytest 8.4.2 / httpx 0.28.1；纯 wheel，装依赖之外不需要任何系统级组件。
 
-覆盖：AC1/AC2/AC3/AC4 各有独立用例（见 `docs/AC-EVIDENCE.md`），另有 12 小时与 300 字边界、人数上下界、5 种枚举、naive 时间、越权与软删除、令牌签名/过期/alg=none、OpenAPI 契约等。
+覆盖：AC1/AC2/AC3/AC4 各有独立用例（AC4 含「无 `ops.use` 的员工查自己任务 200、查他人任务 404」）（见 `docs/AC-EVIDENCE.md`），另有 12 小时与 300 字边界、人数上下界、5 种枚举、naive 时间、越权与软删除、令牌签名/过期/alg=none、OpenAPI 契约等。
 
 ## 与外部系统对接
 

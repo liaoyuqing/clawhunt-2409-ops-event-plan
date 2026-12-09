@@ -163,16 +163,6 @@
               }
             }
           },
-          "403": {
-            "description": "缺少 ops.use 权限",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            }
-          },
           "404": {
             "description": "任务不存在或无权查看",
             "content": {

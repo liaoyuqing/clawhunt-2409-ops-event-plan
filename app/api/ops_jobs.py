@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import uuid
+from typing import Final
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_container, require_permission
-from app.constants import CODE_JOB_NOT_FOUND, PERM_OPS_USE
+from app.api.deps import get_container, get_principal
+from app.constants import CODE_JOB_FAILED, CODE_JOB_NOT_FOUND, CODE_JOB_TIMEOUT, CODE_MONEY_FIELD
 from app.container import Container
 from app.db import get_session
 from app.errors import ApiError
@@ -17,6 +18,20 @@ from app.schemas.event_plan import ErrorEnvelope, JobStatusResponse
 from app.security.iam import Principal
 
 router = APIRouter(tags=["运营辅助 · 生成任务"])
+
+# 对外文案白名单：库里存的原文（可能含网关异常类名、连接串片段）绝不进响应
+PUBLIC_ERROR_MESSAGES: Final[dict[str, str]] = {
+    CODE_JOB_FAILED: "生成任务失败，未产出草稿，请稍后重试",
+    CODE_JOB_TIMEOUT: "生成超时，未产出草稿，请重新提交",
+    CODE_MONEY_FIELD: "方案内容未通过校验，未产出草稿",
+}
+
+
+def client_safe_message(job) -> str | None:
+    """对外只回固定中文文案，内部原因只在服务端日志里。"""
+    if job.error_code is None:
+        return None
+    return PUBLIC_ERROR_MESSAGES.get(job.error_code, "生成未完成，请稍后重试")
 
 
 def can_view(job, principal: Principal) -> bool:
@@ -42,7 +57,6 @@ def can_view(job, principal: Principal) -> bool:
     ),
     responses={
         401: {"model": ErrorEnvelope, "description": "未携带或无效的访问令牌"},
-        403: {"model": ErrorEnvelope, "description": "缺少 ops.use 权限"},
         404: {"model": ErrorEnvelope, "description": "任务不存在或无权查看"},
     },
 )
@@ -50,9 +64,14 @@ def get_job(
     job_id: uuid.UUID,
     session: Session = Depends(get_session),
     container: Container = Depends(get_container),
-    principal: Principal = Depends(require_permission(PERM_OPS_USE)),
+    principal: Principal = Depends(get_principal),
 ) -> JobStatusResponse:
-    """按数据范围返回任务状态。"""
+    """按数据范围返回任务状态。
+
+    本端点只要求已认证身份，不校验 `ops.use`：该权限只决定能否**发起**生成
+    （POST /api/ops/event-plans/generate）。能否查看某个任务由数据范围决定，
+    见 `can_view`。
+    """
     container.jobs.reap_stale()
     job = jobs_repo.get_job(session, job_id)
     if job is None or job.deleted_at is not None or not can_view(job, principal):
@@ -62,7 +81,7 @@ def get_job(
         status=job.status,
         draft_id=job.draft_id,
         missing_fields=list(job.missing_fields or []),
-        error_message=job.error_message,
+        error_message=client_safe_message(job),
         error_code=job.error_code,
         kind=job.kind,
         event_id=job.event_id,
