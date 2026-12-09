@@ -197,3 +197,46 @@ def test_quota_admits_exactly_limit_under_21_threads(pg: Settings):
         assert rows == 1
     finally:
         engine.dispose()
+
+def test_claim_queued_allows_single_executor_on_postgres(pg: Settings):
+    """真实 PG 上 8 个执行进程同时抢同一个 queued 任务：只有 1 个拿到执行权，attempt_count 为 1。"""
+    engine = build_engine(pg.database_url)
+    org = uuid.UUID("11111111-1111-4111-8111-111111111111")
+    try:
+        from sqlalchemy.orm import sessionmaker
+
+        from app.repositories import jobs as jobs_repo
+
+        factory = sessionmaker(bind=engine, expire_on_commit=False)
+        with factory() as session:
+            job = jobs_repo.create_job(
+                session,
+                org_id=org,
+                site_id=None,
+                created_by="user-claim",
+                kind="manual",
+                event_id=None,
+                request_payload={"goal": "抢执行权"},
+                now=datetime.now(UTC),
+            )
+            job_id = job.id
+            session.commit()
+
+        def attempt() -> bool:
+            session = factory()
+            try:
+                won = jobs_repo.claim_queued(session, job_id=job_id, now=datetime.now(UTC))
+                session.commit()
+                return won
+            finally:
+                session.close()
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = [future.result() for future in [pool.submit(attempt) for _ in range(8)]]
+        assert results.count(True) == 1                     # 只有一个执行者
+        with factory() as session:
+            row = jobs_repo.get_job(session, job_id)
+            assert row.status == "running"
+            assert row.attempt_count == 1
+    finally:
+        engine.dispose()

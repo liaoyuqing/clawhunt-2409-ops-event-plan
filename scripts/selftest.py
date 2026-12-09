@@ -74,7 +74,7 @@ def main() -> int:
         not rejected(event_id=str(uuid.uuid4()), manual_inputs=manual()),
     )
     check("end_at 早于 start_at -> 拒绝", rejected(manual_inputs=manual(end_at="2026-03-12T09:00:00+08:00")))
-    check("end_at 等于 start_at -> 拒绝", rejected(manual_inputs=manual(end_at="2026-03-12T09:30:00+08:00")))
+    check("end_at 等于 start_at -> 通过", not rejected(manual_inputs=manual(end_at="2026-03-12T09:30:00+08:00")))
     check("时长 12 小时 + 1 秒 -> 拒绝", rejected(manual_inputs=manual(end_at="2026-03-12T21:30:01+08:00")))
     check("时长恰好 12 小时 -> 通过", not rejected(manual_inputs=manual(end_at="2026-03-12T21:30:00+08:00")))
     check("人数 0 -> 拒绝", rejected(manual_inputs=manual(expected_attendees=0)))

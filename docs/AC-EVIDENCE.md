@@ -13,7 +13,7 @@ ruff check .                                # All checks passed!
 | AC | 用例 | 断言要点 | 结果 |
 | --- | --- | --- | --- |
 | 1. `event_id` 与 `manual_inputs` 都不传 → 422 | `tests/test_generate_validation.py::test_ac1_neither_source_returns_422` | 状态 422；`error.code == "VALIDATION_ERROR"`；`details` 中同时提到 `event_id` 与 `manual_inputs` | PASSED |
-| 2a. `end_at` 不晚于 `start_at` → 422 | `::test_ac2_end_at_not_after_start_returns_422[2026-03-12T09:00:00+08:00-早于开始时间]`、`[2026-03-12T09:30:00+08:00-与开始时间相同]` | 状态 422；提示含「end_at 必须晚于 start_at」 | PASSED（2 例） |
+| 2a. `end_at` 早于 `start_at` → 422 | `::test_ac2_end_at_before_start_returns_422` | 状态 422；提示含「end_at 不能早于 start_at」 | PASSED |
 | 2b. 时长超过 12 小时 → 422 | `::test_ac2_duration_over_twelve_hours_returns_422` | 09:30→21:30:01（12 小时零 1 秒）状态 422；提示含「不得超过 12 小时」 | PASSED |
 | 3. 第 21 次生成 → 429 且 `error.code == OPS_DAILY_LIMIT` | `tests/test_quota_limit.py::test_ac3_21st_generation_returns_429` | 前 20 次均 202 且 `X-Ops-Quota-Remaining` 依次为 19…0；第 21 次 429、`code == "OPS_DAILY_LIMIT"`、`Retry-After > 0`；库内 `ops_daily_quota.used_count == 20`、`limit_snapshot == 20` | PASSED |
 | 4. 其他员工查询他人任务 → 404 | `tests/test_jobs_visibility.py::test_ac4_other_employee_gets_404` | 同站点普通同事查询 404；`code == "JOB_NOT_FOUND"` | PASSED |
@@ -21,7 +21,7 @@ ruff check .                                # All checks passed!
 ## 关键实现位置
 
 - AC1：`app/schemas/event_plan.py::EventPlanGenerateRequest` 的 `model_validator` 只校验「至少给一个」，报错挂到 `manual_inputs` 字段上，因此 422 的 `details` 能同时定位两个字段。两个都给属合法请求（AC1 未禁止），由 `app/api/ops_event_plans.py` 按 `event_id` 优先取值，`manual_inputs` 仅存入任务快照；用例 `test_both_sources_uses_event_id` 断言 202 且任务 `kind=event`。
-- AC2：`app/schemas/event_plan.py::ManualInputs` 的 `model_validator(mode="after")` 先判 `end_at <= start_at`，再判 `end_at - start_at > 12h`；时间用 `AwareDatetime`，naive 时间直接 422。
+- AC2：`app/schemas/event_plan.py::ManualInputs` 的 `model_validator(mode="after")` 只判 `end_at < start_at`（AC2 明文只承诺拒绝「早于」；等值按「时长不超过 12 小时」放行，用例 `test_end_at_equals_start_at_is_accepted` 断言 202），再判 `end_at - start_at > 12h`；时间用 `AwareDatetime`，naive 时间直接 422。
 - AC3：`app/services/quota.py::DailyQuotaService.consume` 走 `UPDATE ops_daily_quota SET used_count = used_count + 1 WHERE user_id = :u AND quota_date = :d AND used_count < limit`，行不存在时在 SAVEPOINT 内插入；未命中即抛 429，`Retry-After` 由 `retry_after_seconds` 算出。
 - AC4：`app/api/ops_jobs.py` 用统一的 `can_view` 判断（本人，或同 org + 同 site 且角色为主管），不可见与不存在都返回同一 `404 JOB_NOT_FOUND`（`message` 为「任务不存在或无权查看」）。
 
@@ -34,6 +34,7 @@ ruff check .                                # All checks passed!
 | 人数 1 / 1000 | `::test_expected_attendees_bounds_are_accepted[...]` | 202（2 例） |
 | 5 种 `event_type` 全覆盖 | `::test_all_five_event_types_are_accepted[...]` | 202（5 例） |
 | 枚举外取值 | `::test_event_type_outside_enum_returns_422` | 422 |
+| `end_at` 等于 `start_at`（零时长） | `::test_end_at_equals_start_at_is_accepted` | 202（AC2 只禁「早于」） |
 | `constraints` 300 / 301 字 | `::test_constraints_exactly_300_chars_is_accepted`、`::test_constraints_over_300_chars_returns_422` | 202 / 422 |
 | 21 位嘉宾 | `::test_too_many_speakers_returns_422` | 422 |
 | 未知字段 | `::test_unknown_field_in_manual_inputs_returns_422` | 422（`extra=forbid`） |
@@ -78,8 +79,10 @@ alembic upgrade head      # 再次升级成功
 
 - 用例 `tests/test_pipeline_branches.py::test_unexpected_error_in_pipeline_still_lands_in_failed`：执行体抛未预期异常后任务为 `failed`、`error_code = OPS_JOB_FAILED`，不会停在 `running`。
 - 用例 `tests/test_pipeline_branches.py::test_stale_running_job_is_reaped_as_timeout`：把任务的 `started_at` 前推 2 小时后，`reap_stale()` 回收 1 条，查询返回 `failed` / `OPS_JOB_TIMEOUT`。
+- 用例 `tests/test_pipeline_branches.py::test_reap_stale_is_idempotent_across_replicas`：连着跑两次 `reap_stale()`，第一次 1 条、第二次 0 条，且 `finished_at` 未被改写——回收走 `claim_stale` 的条件更新，多副本同时巡检只有抢占者推进状态。
+- 用例 `tests/test_pg_integration.py::test_claim_queued_allows_single_executor_on_postgres`：真实 PostgreSQL 上 8 个执行进程同时 `claim_queued` 同一个 queued 任务，恰好 1 个返回 True，任务为 `running`、`attempt_count == 1`；执行入口 `JobService.run` 抢不到即返回，所以同一任务不会被重复生成。
 
 
 ## 离线自检（不连库、不联网）
 
-`python scripts/selftest.py` → `selftest: passed=25 failed=0`，退出码 0。覆盖：来源互斥、时间窗（早于/等于/超 12 小时/恰好 12 小时）、人数边界（0/1/1001）、枚举外类型、三字段 301 与 300 字、naive 时间、嘉宾 21 人、可见性四种身份（本人 / 同站点普通同事 / 同站点主管 / 异站点主管）、金额键名拦截、goal 与 target_audience 进入草稿、议程 4 段、桩网关确定性。
+`python scripts/selftest.py` → `selftest: passed=25 failed=0`，退出码 0。覆盖：来源互斥、时间窗（早于/等于放行/超 12 小时/恰好 12 小时）、人数边界（0/1/1001）、枚举外类型、三字段 301 与 300 字、naive 时间、嘉宾 21 人、可见性四种身份（本人 / 同站点普通同事 / 同站点主管 / 异站点主管）、金额键名拦截、goal 与 target_audience 进入草稿、议程 4 段、桩网关确定性。

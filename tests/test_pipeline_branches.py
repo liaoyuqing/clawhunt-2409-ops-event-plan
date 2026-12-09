@@ -178,6 +178,27 @@ def test_stale_running_job_is_reaped_as_timeout(client, employees, container):
     assert payload["status"] == "failed"
     assert payload["error_code"] == "OPS_JOB_TIMEOUT"
 
+
+def test_reap_stale_is_idempotent_across_replicas(client, employees, container):
+    """两个副本同时巡检：只有抢占者拿到 rowcount=1，第二次巡检回收 0 行、不覆盖已写终态。"""
+    from datetime import timedelta
+
+    from app.repositories import jobs as jobs_repo
+
+    job_id = uuid.UUID(post_generate(client, employees["owner"], manual_body()).json()["job_id"])
+    with container.session_factory() as session:
+        job = jobs_repo.get_job(session, job_id)
+        job.status = "running"
+        job.started_at = container.clock.now() - timedelta(hours=2)
+        session.commit()
+
+    assert container.jobs.reap_stale() == 1                    # 副本 A 抢到
+    with container.session_factory() as session:
+        first_finished = jobs_repo.get_job(session, job_id).finished_at
+    assert container.jobs.reap_stale() == 0                    # 副本 B 抢不到，行数 0
+    with container.session_factory() as session:
+        assert jobs_repo.get_job(session, job_id).finished_at == first_finished   # 终态未被改写
+
 def test_scheduling_failure_falls_back_to_inline_run(app_factory, employees, monkeypatch):
     """后台排队失败时退化为同步执行：任务不会永远停在 queued。"""
     from starlette.background import BackgroundTasks

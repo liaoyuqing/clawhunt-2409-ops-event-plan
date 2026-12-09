@@ -31,21 +31,20 @@ def test_both_sources_uses_event_id(client, employees, seed_event):
     assert payload["event_id"] == str(event_id)
 
 
-@pytest.mark.parametrize(
-    "end_at,reason",
-    [
-        ("2026-03-12T09:00:00+08:00", "早于开始时间"),
-        ("2026-03-12T09:30:00+08:00", "与开始时间相同"),
-    ],
-)
-def test_ac2_end_at_not_after_start_returns_422(client, employees, end_at, reason):
-    """AC2 上半：end_at 早于（或等于）start_at -> 422。"""
-    body = manual_body(manual_inputs=manual_inputs(end_at=end_at))
+def test_ac2_end_at_before_start_returns_422(client, employees):
+    """AC2 上半：end_at 早于 start_at -> 422。"""
+    body = manual_body(manual_inputs=manual_inputs(end_at="2026-03-12T09:00:00+08:00"))
     resp = post_generate(client, employees["owner"], body)
-    assert resp.status_code == 422, reason
-    assert "end_at 必须晚于 start_at" in " ".join(
+    assert resp.status_code == 422
+    assert "end_at 不能早于 start_at" in " ".join(
         item["message"] for item in resp.json()["error"]["details"]
     )
+
+
+def test_end_at_equals_start_at_is_accepted(client, employees):
+    """边界：AC2 只禁「早于」，等值（零时长）按 AC2 明文放行（时长 0 <= 12h）。"""
+    body = manual_body(manual_inputs=manual_inputs(end_at="2026-03-12T09:30:00+08:00"))
+    assert post_generate(client, employees["owner"], body).status_code == 202
 
 
 def test_ac2_duration_over_twelve_hours_returns_422(client, employees):

@@ -102,9 +102,9 @@ curl -s http://127.0.0.1:8000/api/ops/jobs/<job_id> -H "Authorization: Bearer $T
 ```
 
 ```bash
-.venv/Scripts/python -m pytest -m "not pg"      # 默认：SQLite，84 passed
+.venv/Scripts/python -m pytest -m "not pg"      # 默认：SQLite，85 passed
 OPS_TEST_PG_URL='postgresql+psycopg://...' OPS_TEST_PG_SCHEMA=clawhunt_2409 \
-  .venv/Scripts/python -m pytest -m pg           # 真实 PostgreSQL 16：jsonb、审计列、链路、并发额度
+  .venv/Scripts/python -m pytest -m pg           # 真实 PostgreSQL 16：jsonb、审计列、链路、并发额度、执行权抢占
 .venv/Scripts/ruff check .
 ```
 
@@ -119,7 +119,7 @@ OPS_TEST_PG_URL='postgresql+psycopg://...' OPS_TEST_PG_SCHEMA=clawhunt_2409 \
 ## 已知限制
 
 - `StubModelGateway` 是确定性的本地桩（无网络、无大模型调用），生产需替换为 S5-GW 客户端；接口与管线无需改动。
-- 生成任务执行使用 FastAPI `BackgroundTasks`（单进程内）；多副本部署时应改为消费 S5-GW 的任务队列，`ops_job_execution_mode` 已预留切换点（`inline` 模式在响应组装后同步执行，便于本地演示与故障演练）。
+- 生成任务执行使用 FastAPI `BackgroundTasks`（单进程内）；多副本部署时应改为消费 S5-GW 的任务队列，`ops_job_execution_mode` 已预留切换点（`inline` 模式在响应组装后同步执行，便于本地演示与故障演练）。执行权不依赖部署形态：`JobService.run` 先用 `jobs_repo.claim_queued`（`UPDATE ... WHERE id = :id AND status = 'queued'`，`attempt_count` 自增）抢占，抢不到直接返回，因此同一任务重复排队或多副本并发时只有一处会真正跑管线；超时回收用 `claim_stale` 的同类条件更新，并发巡检只有一个副本推进状态。
 - 活动快照表 `ops_event` 由活动模块维护，本服务只读；联调时可先用 `tests/conftest.py` 的 `seed_event` 或 `scripts/demo.py` 造数。
 - 未接入 Redis：额度与任务状态都以业务库为准；若后续需要秒级限流或缓存，可在 `app/services/quota.py` 外加一层缓存而不改接口契约。
 - 复核队列的「通过/驳回」动作属 S5-GW 复核台，本仓库只负责写入 `pending_review` 草稿。

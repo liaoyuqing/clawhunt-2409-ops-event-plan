@@ -12,12 +12,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.clock import Clock
 from app.constants import (
     CODE_JOB_FAILED,
-    CODE_JOB_TIMEOUT,
     CODE_MONEY_FIELD,
     JOB_FAILED,
     JOB_NEEDS_INPUT,
-    JOB_QUEUED,
-    JOB_RUNNING,
     JOB_STALE_SECONDS,
     JOB_SUCCEEDED,
 )
@@ -68,18 +65,17 @@ class JobService:
         )
 
     def run(self, job_id: uuid.UUID) -> None:
-        """执行一次生成；任何分支都会把状态写回任务行。"""
+        """执行一次生成；先原子抢 queued，抢不到说明已有执行者，直接返回。"""
         session = self.session_factory()
         try:
-            job = jobs_repo.get_job(session, job_id)
-            if job is None or job.status != JOB_QUEUED:
-                return
             now = self.clock.now()
-            job.status = JOB_RUNNING
-            job.started_at = now
-            job.updated_at = now
-            job.attempt_count = (job.attempt_count or 0) + 1
+            if not jobs_repo.claim_queued(session, job_id=job_id, now=now):
+                session.rollback()          # 已被别的执行进程抢走，本次什么都不做
+                return
             session.commit()
+            job = jobs_repo.get_job(session, job_id)
+            if job is None:                 # 理论上不可达：刚抢到就消失（被硬删）
+                return
 
             try:
                 self._execute(session, job)
@@ -150,19 +146,17 @@ class JobService:
         session.commit()
 
     def reap_stale(self, *, stale_seconds: int = JOB_STALE_SECONDS) -> int:
-        """回收执行进程中断留下的 running 任务，返回被回收的行数。"""
+        """回收执行进程中断留下的 running 任务，返回本进程真正抢到的行数。
+
+        回收靠仓储层的条件更新（WHERE status=running AND started_at<cutoff）完成：并发巡检时
+        只有一个副本的 rowcount 为 1，重复执行不会二次推进状态、也不会覆盖别人写入的终态。
+        """
         session = self.session_factory()
         try:
-            cutoff = self.clock.now() - timedelta(seconds=stale_seconds)
-            stale = jobs_repo.list_stale_running(session, cutoff=cutoff)
-            for job in stale:
-                job.status = JOB_FAILED
-                job.error_code = CODE_JOB_TIMEOUT
-                job.error_message = "生成任务超时未完成（执行进程中断），请重新提交生成请求"
-                job.finished_at = self.clock.now()
-                job.updated_at = job.finished_at
+            now = self.clock.now()
+            claimed = jobs_repo.claim_stale(session, cutoff=now - timedelta(seconds=stale_seconds), now=now)
             session.commit()
-            return len(stale)
+            return len(claimed)
         finally:
             session.close()
 
