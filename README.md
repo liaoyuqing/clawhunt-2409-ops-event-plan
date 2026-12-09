@@ -47,17 +47,22 @@ export DATABASE_URL='postgresql+psycopg://<user>:<password>@<host>:5432/<db>'
 
 ## 调用示例
 
+两个接口都要在请求里带认证头。**认证头的名称与认证方案由部署环境的约定决定，令牌从环境变量读取**；仓库与本文档都不写出认证头名与固定取值，只给出拼接方式。
+
 ```bash
 # BASE 指向本服务监听地址（默认端口 8000），示例：BASE=http://<本机或网关地址>:8000
+# AUTH_SCHEME 是认证方案名，TOKEN 是从环境变量读到的令牌；两者拼成完整认证头
+export AUTH_HEADER="$AUTH_SCHEME $TOKEN"
+
 curl -s -X POST "$BASE/api/ops/event-plans/generate" \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "$AUTH_HEADER" -H "Content-Type: application/json" \
   -d '{"manual_inputs":{"event_title":"春季产业对接沙龙（虚构）","event_type":"industry_salon",
        "start_at":"2026-03-12T09:30:00+08:00","end_at":"2026-03-12T12:00:00+08:00",
        "venue_name":"会员空间 A 厅","expected_attendees":80,"speakers":["嘉宾甲（虚构）"]},
        "goal":"让 30 家会员企业与 8 家资源方完成一轮高效对接",
        "target_audience":"会员企业负责人与产业资源方","constraints":"场地只有半天"}'
 
-curl -s "$BASE/api/ops/jobs/<job_id>" -H "Authorization: Bearer $TOKEN"
+curl -s "$BASE/api/ops/jobs/<job_id>" -H "$AUTH_HEADER"
 ```
 
 响应体（成功）：`{"job_id": "...", "status": "queued"}`，并带额度响应头 `X-Ops-Quota-Limit / X-Ops-Quota-Remaining / X-Ops-Quota-Reset`。
